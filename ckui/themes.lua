@@ -634,6 +634,13 @@ function Sheet:buildLayout()
             self:refresh()
         end
     end
+    local function publisherAlign()
+        if ui.styletweak then
+            ui.styletweak:onToggleStyleTweak({ JUSTIFY_ALIGN, false }, nil, true)
+            ui.styletweak:onToggleStyleTweak({ LEFT_ALIGN, false }, nil, true)
+        end
+        self:refresh()
+    end
     local wide, tall = { 140, 79 }, { 88, 118 }
     local flat = { 119, 88 }
     self.groups = {
@@ -651,9 +658,15 @@ function Sheet:buildLayout()
             { size = wide, lines = rule(5, 18, 10.75, 39, 64), selected = margin == 3, action = margins(3) },
         } },
         { title = _("Alignment"), column = 1, center = 404, top = 464, options = {
-            { size = wide, lines = rule(4, 23, 11, 22, 96), selected = justified, action = aligned(JUSTIFY_ALIGN, LEFT_ALIGN) },
-            { size = wide, lines = rule(4, 23, 11, { { 22, 96 }, { 22, 89 }, { 22, 79 }, { 22, 96 } }), selected = left,
-                action = aligned(LEFT_ALIGN, JUSTIFY_ALIGN) },
+            { size = wide, lines = rule(4, 23, 11, 22, 96),
+                caption = self:text(_("Justified"), justified, self.number_face),
+                selected = justified, action = aligned(JUSTIFY_ALIGN, LEFT_ALIGN) },
+            { size = wide, lines = rule(4, 23, 11, { { 22, 96 }, { 22, 89 }, { 22, 79 }, { 22, 96 } }),
+                caption = self:text(_("Left"), left, self.number_face),
+                selected = left, action = aligned(LEFT_ALIGN, JUSTIFY_ALIGN) },
+            { size = wide, lines = rule(4, 23, 11, { { 36, 82 }, { 22, 96 }, { 22, 96 }, { 22, 74 } }),
+                caption = self:text(_("Publisher"), not justified and not left, self.number_face),
+                selected = not justified and not left, action = publisherAlign },
         } },
     }
     local lefts = { R(LAYOUT_COLUMNS[1]), R(LAYOUT_COLUMNS[2]) }
@@ -929,8 +942,15 @@ function Sheet:paintLayout(bb)
             else
                 frame(bb, rect, R(2), R(8))
             end
-            for _k, line in ipairs(choice.lines) do
-                bb:paintRect(rect.x + R(line.x), rect.y + R(line.y), R(line.w), math.max(1, R(2)), BLACK)
+            if choice.lines then
+                for _k, line in ipairs(choice.lines) do
+                    bb:paintRect(rect.x + R(line.x), rect.y + R(line.y), R(line.w), math.max(1, R(2)), BLACK)
+                end
+            end
+            if choice.caption then
+                local size = choice.caption:getSize()
+                choice.caption:paintTo(bb, rect.x + math.floor((rect.w - size.w) / 2),
+                    capTop(choice.caption, self.number_face, rect.y + rect.h + R(28)))
             end
         end
     end

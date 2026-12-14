@@ -39,7 +39,7 @@ A clean, Kindle-inspired UI plugin for [KOReader](https://koreader.rocks/) that 
   - **Paragraph spacing** (`1–5`, default `1`; per-book non-destructive CSS spacing `0` / `0.3em` / `0.6em` / `1.0em` / `1.5em` that preserves your own Style Tweaks)
   - **Word spacing** (`1–5`, default `1`)
   - One-tap **Reset to default**.
-- **Layout & Defaults:** Margins, orientation, alignment, publisher defaults, and one-tap **Defaults** (font size `4`, contrast `2`, line spacing `2`, paragraph & word spacing `1`, narrowest margins, justified alignment).
+- **Layout & Defaults:** Margins, orientation, 3-state alignment (**Justified** / **Left** / **Publisher**), publisher style & fonts, and one-tap **Defaults** (font size `4`, contrast `2`, line spacing `2`, paragraph & word spacing `1`, narrowest margins, justified alignment).
 
 ### 4. Control Center (`ckui/panel.lua`, `ckui/settings.lua`)
 - Swipe down from the top edge (or enable **Two-finger swipe down opens Control Centre** for Android devices).
