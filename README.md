@@ -34,12 +34,12 @@ A clean, Kindle-inspired UI plugin for [KOReader](https://koreader.rocks/) that 
 ### 3. Unified `Aa` Reading Sheet (`ckui/themes.lua`)
 - **Themes:** Built-in presets plus custom saved themes.
 - **Font:** Live typeface preview, **Bold**, **Size**, **Contrast**, and **Spacing** subpage.
-- **Spacing (`0–4` sliders):**
-  - **Line spacing** (`0–4`)
-  - **Paragraph spacing** (`0–4`, per-book non-destructive CSS spacing `0` / `0.3em` / `0.6em` / `1.0em` / `1.5em` that preserves your own Style Tweaks)
-  - **Word spacing** (`0–4`)
+- **Spacing (`1–5` sliders):**
+  - **Line spacing** (`1–5`, default `2`)
+  - **Paragraph spacing** (`1–5`, default `1`; per-book non-destructive CSS spacing `0` / `0.3em` / `0.6em` / `1.0em` / `1.5em` that preserves your own Style Tweaks)
+  - **Word spacing** (`1–5`, default `1`)
   - One-tap **Reset to default**.
-- **Layout & Defaults:** Margins, orientation, alignment, and publisher defaults.
+- **Layout & Defaults:** Margins, orientation, alignment, publisher defaults, and one-tap **Defaults** (font size `4`, contrast `2`, line spacing `2`, paragraph & word spacing `1`, narrowest margins, justified alignment).
 
 ### 4. Control Center (`ckui/panel.lua`, `ckui/settings.lua`)
 - Swipe down from the top edge (or enable **Two-finger swipe down opens Control Centre** for Android devices).

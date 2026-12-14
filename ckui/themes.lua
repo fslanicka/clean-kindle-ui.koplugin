@@ -48,20 +48,17 @@ local LAYOUT_COLUMNS = { 80, 544 }
 local OPTION_GAP = 29
 local SIZES = { 31, 33, 35, 39, 44, 49, 55, 62, 69, 78, 87, 98, 110, 123 }
 local BOLD = { 0, 0.5, 1, 1.5, 2, 3 }
--- Spacing subpage (Aa Font > Spacing, Kindle-style, 0.6.0): sliders
--- 0-4. Line spacing percent, default step 1 = 100 (the old Layout
--- pictograms 100 / 110 / 120 are steps 1 / 2 / 3). Word spacing is
--- { scaling, reduction } percent pairs, default step 0. A book whose
--- stored value is not a step shows the nearest step; the stored
--- value itself is not rewritten until a step is tapped.
+-- Spacing subpage (Aa Font > Spacing): unified 1-5 sliders.
+-- Line spacing percent, default step 2 = 100. Paragraph spacing in em,
+-- default step 1 = 0 (off). Word spacing { scaling, reduction } percent
+-- pairs, default step 1.
 local LINE_SPACINGS = { 90, 100, 110, 120, 130 }
 local PARAGRAPH_SPACINGS = { 0, 0.3, 0.6, 1.0, 1.5 }
 local PARAGRAPH_SPACING_KEY = "ckui_paragraph_spacing"
 local WORD_SPACINGS = { { 95, 75 }, { 100, 80 }, { 110, 85 }, { 120, 90 }, { 135, 95 } }
--- Contrast (Aa Font, 0.6.0): first five KOReader font_gamma presets,
--- gamma 0.8 / 1 / 1.45 / 1.9 / 2.5, default the second (1.0).
+-- Contrast (Aa Font): first five KOReader font_gamma presets (steps 1-5),
+-- gamma 0.8 / 1 / 1.45 / 1.9 / 2.5, default step 2 (1.0).
 local CONTRAST = { 10, 15, 25, 30, 36 }
-local CONTRAST_LABELS = { "0.8", "1", "1.45", "1.9", "2.5" }
 local LEFT_ALIGN = "text_align_most_left"
 local JUSTIFY_ALIGN = "text_align_most_justify"
 local SMALL_SCREEN_INCHES = 6.5
@@ -85,7 +82,7 @@ local BOTTOM_MARGIN = 30
 -- Built-in themes (0.6.0): Compact removed, sizes Tiny 3 / Small 4 /
 -- Standard 5 (Small was size 2, too small on the Colorsoft). spacing
 -- is a LINE_SPACINGS step index (3 = 110 %).
-local DEFAULT_THEME = { name = _("Small"), size = 4, spacing = 3, lines = { count = 4, first = 20, pitch = 12.67, weight = 2, inset = 16 } }
+local DEFAULT_THEME = { name = _("Small"), size = 4, spacing = 2, lines = { count = 4, first = 20, pitch = 12.67, weight = 2, inset = 16 } }
 local BUILT_IN = {
     { name = _("Tiny"), size = 3, bold = 2, spacing = 3, lines = { count = 5, first = 18, pitch = 10.75, weight = 2, inset = 16 } },
     DEFAULT_THEME,
@@ -443,7 +440,7 @@ function Sheet:buildFont()
     local contrast = self:slider(_("Contrast"), self.top + R(694), self.top + R(694),
         #CONTRAST, nearest(CONTRAST, config.font_gamma or CONTRAST[2]), 119, 128)
     contrast.min_level = 1
-    contrast.number = self:text(CONTRAST_LABELS[contrast.level], false, self.number_face)
+    contrast.number = self:text(tostring(contrast.level), false, self.number_face)
     contrast.set = function(level)
         local values = currentValues(ui)
         values.font_gamma = CONTRAST[level]
@@ -506,7 +503,7 @@ function Sheet:centerSlider(slider)
     return slider
 end
 
--- Spacing subpage (Aa Font > Spacing), Kindle-style sliders 0-4 for
+-- Spacing subpage (Aa Font > Spacing), unified 1-5 sliders for
 -- line, paragraph and word spacing plus Reset to default.
 function Sheet:buildSpacing()
     local ui = self.ui
@@ -515,7 +512,7 @@ function Sheet:buildSpacing()
     local line = self:centerSlider(self:slider(_("Line spacing"), self.top + R(205), self.top + R(290),
         #LINE_SPACINGS, nearest(LINE_SPACINGS, config.line_spacing), 119, 128))
     line.min_level = 1
-    line.number = self:text(tostring(line.level - 1), false, self.number_face)
+    line.number = self:text(tostring(line.level), false, self.number_face)
     line.set = function(level)
         local values = currentValues(ui)
         values.line_spacing = LINE_SPACINGS[level]
@@ -524,14 +521,14 @@ function Sheet:buildSpacing()
     local para = self:centerSlider(self:slider(_("Paragraph spacing"), self.top + R(430), self.top + R(515),
         #PARAGRAPH_SPACINGS, currentParagraphSpacing(ui), 119, 128))
     para.min_level = 1
-    para.number = self:text(tostring(para.level - 1), false, self.number_face)
+    para.number = self:text(tostring(para.level), false, self.number_face)
     para.set = function(level)
         applyParagraphSpacing(ui, level)
     end
     local word = self:centerSlider(self:slider(_("Word spacing"), self.top + R(655), self.top + R(740),
         #WORD_SPACINGS, nearestWordSpacing(config.word_spacing), 119, 128))
     word.min_level = 1
-    word.number = self:text(tostring(word.level - 1), false, self.number_face)
+    word.number = self:text(tostring(word.level), false, self.number_face)
     word.set = function(level)
         local values = currentValues(ui)
         values.word_spacing = { WORD_SPACINGS[level][1], WORD_SPACINGS[level][2] }
@@ -1443,6 +1440,11 @@ function Themes.resetCurrentBook(ui)
     local values = builtInValues(DEFAULT_THEME)
     values.font_face = Themes.defaultFont()
     apply(ui, values)
+    applyParagraphSpacing(ui, 1)
+    if ui.styletweak and not ui.styletweak:isTweakEnabled(JUSTIFY_ALIGN) then
+        ui.styletweak:onToggleStyleTweak({ JUSTIFY_ALIGN, true },
+            { conflicts_with = LEFT_ALIGN }, true)
+    end
 end
 
 function Themes.askName(ui)
