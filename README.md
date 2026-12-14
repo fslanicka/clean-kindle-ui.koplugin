@@ -1,4 +1,4 @@
-# clean-kindle-ui.koplugin (Clean Kindle UI)
+# Clean Kindle UI — KOReader Plugin
 
 A clean, Kindle-inspired UI plugin for [KOReader](https://koreader.rocks/) that brings a unified reading toolbar, `Aa` typography & spacing sheet, Control Center, Go To / Bookmarks drawer, and Kindle-style library view — **strictly UI-only**, without rewriting global KOReader settings, other books, your home folder, or interfering with native bottom status bar settings.
 
