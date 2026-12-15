@@ -25,8 +25,10 @@ local Trapper = require("ui/trapper")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
+local ffiUtil = require("ffi/util")
 local util = require("util")
 local _ = require("gettext")
+local C_ = _.pgettext
 local Common = require("ckui/common")
 local Screen = Device.screen
 local Gray = Common.Gray
@@ -67,9 +69,96 @@ local KINDLE_COLORS = {
 local PORTABLE_COLORS = { pink = "purple", aqua = "blue" }
 local MONO_COLOR = KINDLE_COLORS[#KINDLE_COLORS][2]
 local DETAILS_BUTTON = "00_details"
-local ON_BAR = { ["02_highlight"] = true, ["04_add_note"] = true, ["12_search"] = true }
+local DEFAULT_ITEMS = { "02_highlight", "04_add_note", "12_search" }
+local STANDARD_ITEMS = {
+    { id = "01_select", text = _("Select") },
+    { id = "02_highlight", text = _("Highlight") },
+    { id = "03_copy", text = C_("Text", "Copy") },
+    { id = "04_add_note", text = _("Add note") },
+    { id = "05_wikipedia", text = _("Wikipedia") },
+    { id = "06_dictionary", text = _("Dictionary") },
+    { id = "07_translate", text = _("Translate") },
+    { id = "12_search", text = _("Search") },
+}
 
-local Selection = {}
+local Selection = {
+    ENABLED_KEY = "ckui_selection_bar_enabled",
+    ITEMS_KEY = "ckui_selection_bar_items",
+    MAX_BAR_CELLS = 5,
+}
+
+function Selection.isEnabled()
+    return G_reader_settings:nilOrTrue(Selection.ENABLED_KEY)
+end
+
+function Selection.setEnabled(enabled)
+    G_reader_settings:saveSetting(Selection.ENABLED_KEY, enabled == true)
+end
+
+function Selection.chosen()
+    local saved = G_reader_settings:readSetting(Selection.ITEMS_KEY)
+    local source = type(saved) == "table" and saved or DEFAULT_ITEMS
+    local list = {}
+    for _i, id in ipairs(source) do
+        if type(id) == "string" then
+            table.insert(list, id)
+        end
+    end
+    return list
+end
+
+function Selection.saveItems(list)
+    if list == nil then
+        G_reader_settings:delSetting(Selection.ITEMS_KEY)
+    else
+        G_reader_settings:saveSetting(Selection.ITEMS_KEY, list)
+    end
+end
+
+function Selection.maxSelectable(available_count)
+    if available_count and available_count <= Selection.MAX_BAR_CELLS then
+        return available_count
+    end
+    return Selection.MAX_BAR_CELLS - 1
+end
+
+local function inspectHighlightButton(fn_button, proxy, index)
+    local ok, btn = pcall(fn_button, proxy, index)
+    if not (ok and type(btn) == "table" and type(btn.text) == "string" and btn.text ~= "") then
+        return nil
+    end
+    if type(btn.show_in_highlight_dialog_func) == "function" then
+        local vok, vres = pcall(btn.show_in_highlight_dialog_func)
+        if not (vok and vres) then
+            return nil
+        end
+    end
+    return btn
+end
+
+function Selection.availableItems(ui)
+    local hl = ui and ui.highlight
+    if hl and type(hl._highlight_buttons) == "table" then
+        local proxy = setmetatable({
+            selected_text = hl.selected_text or { text = "a b" },
+        }, { __index = hl })
+        local items = {}
+        for id, fn_button in ffiUtil.orderedPairs(hl._highlight_buttons) do
+            if id ~= DETAILS_BUTTON then
+                local btn = inspectHighlightButton(fn_button, proxy, nil)
+                if btn then
+                    table.insert(items, { id = id, text = btn.text })
+                end
+            end
+        end
+        return items
+    end
+    local items = {}
+    for _i, item in ipairs(STANDARD_ITEMS) do
+        table.insert(items, { id = item.id, text = item.text })
+    end
+    return items
+end
 
 local function hslToRgb(h, sat, light)
     local function channel(t)
@@ -584,12 +673,7 @@ function SelectionBar:init()
     self.handle_dot = U(5)
     self.handle_reach = U(30)
     self.mono = not Screen:isColorEnabled()
-    self.cells = {
-        { text = _("Highlight"), action = "highlight" },
-        { text = _("Note"), action = "note" },
-        { icon = icon("search", U(18)), action = "search" },
-        { icon = icon("more-filled", U(18)), action = "more" },
-    }
+    self:buildCells()
     self.ges_events = {
         TapBar = { GestureRange:new{ ges = "tap", range = self.dimen } },
         TouchBar = { GestureRange:new{ ges = "touch", range = self.dimen } },
@@ -643,16 +727,106 @@ function SelectionBar:release()
     end
 end
 
+function SelectionBar:buildCells()
+    local hl = self.hl
+    local chosen_set = {}
+    for _i, id in ipairs(Selection.chosen()) do
+        chosen_set[id] = true
+    end
+    local index = self.index
+    local buttons = hl._highlight_buttons or {}
+    local proxy = hl
+    if index and not hl.selected_text then
+        local ann = hl.ui.annotation and hl.ui.annotation.annotations[index]
+        if ann then
+            proxy = setmetatable({ selected_text = ann }, { __index = hl })
+        end
+    end
+    local cells = {}
+    local on_bar = {}
+    local hidden_count = 0
+    for id, fn_button in ffiUtil.orderedPairs(buttons) do
+        if id ~= DETAILS_BUTTON then
+            local btn = inspectHighlightButton(fn_button, proxy, index)
+            if btn then
+                if chosen_set[id] and #cells < Selection.MAX_BAR_CELLS then
+                    on_bar[id] = true
+                    if id == "02_highlight" then
+                        table.insert(cells, { id = id, text = _("Highlight"), action = "highlight" })
+                    elseif id == "04_add_note" then
+                        table.insert(cells, { id = id, text = _("Note"), action = "note" })
+                    elseif id == "12_search" then
+                        table.insert(cells, { id = id, icon = icon("search", U(18)), action = "search" })
+                    else
+                        table.insert(cells, {
+                            id = id,
+                            text = btn.text,
+                            action = "custom",
+                            disabled = btn.enabled == false,
+                        })
+                    end
+                else
+                    hidden_count = hidden_count + 1
+                end
+            end
+        end
+    end
+    if hidden_count > 0 or index then
+        if #cells >= Selection.MAX_BAR_CELLS then
+            local removed = table.remove(cells)
+            if removed and removed.id then
+                on_bar[removed.id] = nil
+                if removed.icon then
+                    removed.icon:free()
+                end
+            end
+        end
+        table.insert(cells, { id = "more", icon = icon("more-filled", U(18)), action = "more" })
+    end
+    self.cells = cells
+    self.on_bar = on_bar
+end
+
 function SelectionBar:layout()
     self:releaseCells()
+    local max_w = Screen:getWidth() - 2 * U(10)
     local cell_pad = U(18)
-    local width = 0
-    for _i, cell in ipairs(self.cells) do
-        if cell.text then
-            cell.label = TextWidget:new{ text = cell.text, face = self.face, bold = true, fgcolor = cell.active and WHITE or BLACK }
+    local function measure(pad, text_cap)
+        self:releaseCells()
+        local total = 0
+        for _i, cell in ipairs(self.cells) do
+            if cell.text then
+                cell.label = TextWidget:new{
+                    text = cell.text,
+                    face = self.face,
+                    bold = true,
+                    fgcolor = cell.active and WHITE or (cell.disabled and Blitbuffer.COLOR_GRAY or BLACK),
+                    max_width = text_cap,
+                }
+            end
+            cell.w = (cell.label or cell.icon):getSize().w + 2 * pad
+            total = total + cell.w
         end
-        cell.w = (cell.label or cell.icon):getSize().w + 2 * cell_pad
-        width = width + cell.w
+        return total
+    end
+    local width = measure(cell_pad, nil)
+    if width > max_w then
+        cell_pad = U(10)
+        width = measure(cell_pad, nil)
+    end
+    if width > max_w then
+        local icon_w, text_count = 0, 0
+        for _i, cell in ipairs(self.cells) do
+            if cell.text then
+                text_count = text_count + 1
+            else
+                icon_w = icon_w + cell.w
+            end
+        end
+        if text_count > 0 then
+            local cap = math.max(U(36), math.floor((max_w - icon_w) / text_count) - 2 * cell_pad)
+            width = measure(cell_pad, cap)
+        end
     end
     local height = self.bar_h
     if self.palette then
@@ -680,10 +854,12 @@ function SelectionBar:layout()
         extra = extra - cell.w
     end
     local x = self.frame.x
-    for i, cell in ipairs(self.cells) do
-        cell.w = cell.w + math.floor(extra / #self.cells) + (i == #self.cells and extra % #self.cells or 0)
-        cell.x = x
-        x = x + cell.w
+    if #self.cells > 0 then
+        for i, cell in ipairs(self.cells) do
+            cell.w = cell.w + math.floor(extra / #self.cells) + (i == #self.cells and extra % #self.cells or 0)
+            cell.x = x
+            x = x + cell.w
+        end
     end
 end
 
@@ -760,7 +936,9 @@ function SelectionBar:paintCells(bb)
     local f = self.frame
     for i, cell in ipairs(self.cells) do
         if cell.active then
-            bb:paintRect(cell.x + (i == 1 and self.border or 0), f.y + self.border, cell.w - (i == 1 and self.border or 0), self.bar_h - self.border, BLACK)
+            local left_inset = i == 1 and self.border or 0
+            local right_inset = i == #self.cells and self.border or 0
+            bb:paintRect(cell.x + left_inset, f.y + self.border, cell.w - left_inset - right_inset, self.bar_h - self.border, BLACK)
         elseif i > 1 and not self.cells[i - 1].active then
             bb:paintRect(cell.x, f.y + U(8), U.ceil(1), self.bar_h - 2 * U(8), Gray.divider)
         end
@@ -931,7 +1109,13 @@ function SelectionBar:onTapBar(_ev, ges)
         if pos.y < self.frame.y + self.bar_h then
             for _i, cell in ipairs(self.cells) do
                 if pos.x >= cell.x and pos.x < cell.x + cell.w then
-                    self[cell.action](self)
+                    if not cell.disabled then
+                        if cell.action == "custom" then
+                            self:runButton(cell.id)
+                        else
+                            self[cell.action](self)
+                        end
+                    end
                     break
                 end
             end
@@ -982,7 +1166,12 @@ end
 
 function SelectionBar:openPalette()
     local hl = self.hl
-    self.cells[1].active = true
+    for _i, cell in ipairs(self.cells) do
+        if cell.id == "02_highlight" then
+            cell.active = true
+            break
+        end
+    end
     self.palette = Palette:new{
         ui = self.ui,
         item_fn = function() return self:item() end,
@@ -1031,14 +1220,33 @@ function SelectionBar:search()
     end
 end
 
+function SelectionBar:runButton(id)
+    local hl = self.hl
+    local index = self.index
+    self:dismiss()
+    if index and not hl.selected_text then
+        local ann = hl.ui.annotation and hl.ui.annotation.annotations[index]
+        if ann then
+            hl.selected_text = util.tableDeepCopy(ann)
+        end
+    end
+    local fn_button = hl._highlight_buttons and hl._highlight_buttons[id]
+    if not fn_button then return end
+    local ok, btn = pcall(fn_button, hl, index)
+    if ok and type(btn) == "table" and btn.enabled ~= false and type(btn.callback) == "function" then
+        btn.callback()
+    end
+end
+
 function SelectionBar:more()
     local hl = self.hl
     local index = self.index
+    local on_bar = self.on_bar or {}
     self:dismiss()
     local buttons = hl._highlight_buttons
     local filtered = {}
     for id, button in pairs(buttons) do
-        if not ON_BAR[id] then
+        if not on_bar[id] then
             filtered[id] = button
         end
     end
@@ -1378,7 +1586,7 @@ function Selection.install()
         paintTo(view, bb, x, y)
         paintNoteMarks(view, bb)
         local hl = view.ui.highlight
-        if not (hl and hl.select_mode and hl.highlight_idx) then
+        if not Selection.isEnabled() or not (hl and hl.select_mode and hl.highlight_idx) then
             dropSelectBar(hl)
             return
         end
@@ -1409,11 +1617,27 @@ function Selection.install()
 
     local onTap = ReaderHighlight.onTap
     ReaderHighlight.onTap = function(hl, arg, ges)
-        local bar = hl.select_mode and hl._ckui_select_bar
+        local bar = Selection.isEnabled() and hl.select_mode and hl._ckui_select_bar
         if bar and ges and bar.frame:contains(ges.pos) then
             for _i, cell in ipairs(bar.cells) do
                 if ges.pos.x >= cell.x and ges.pos.x < cell.x + cell.w then
-                    SELECT_ACTIONS[cell.action](hl)
+                    if not cell.disabled then
+                        if cell.action == "custom" then
+                            local index, item = finishSelectMode(hl)
+                            if item then
+                                hl.selected_text = util.tableDeepCopy(item)
+                                local fn_button = hl._highlight_buttons and hl._highlight_buttons[cell.id]
+                                if fn_button then
+                                    local ok, btn = pcall(fn_button, hl, index)
+                                    if ok and type(btn) == "table" and btn.enabled ~= false and type(btn.callback) == "function" then
+                                        btn.callback()
+                                    end
+                                end
+                            end
+                        else
+                            SELECT_ACTIONS[cell.action](hl)
+                        end
+                    end
                     break
                 end
             end
@@ -1424,6 +1648,10 @@ function Selection.install()
 
     local extendSelection = ReaderHighlight.extendSelection
     ReaderHighlight.extendSelection = function(hl, ...)
+        if not Selection.isEnabled() then
+            dropSelectBar(hl)
+            return extendSelection(hl, ...)
+        end
         local item = hl.ui.annotation.annotations[hl.highlight_idx]
         if item and item.is_tmp then
             restoreStyle(hl, item)
@@ -1436,7 +1664,9 @@ function Selection.install()
         return result
     end
 
-    Selection.showNote = ReaderHighlight.showHighlightNoteOrDialog
+    local orig_showHighlightNoteOrDialog = ReaderHighlight.showHighlightNoteOrDialog
+    local orig_showHighlightDialog = ReaderHighlight.showHighlightDialog
+    Selection.showNote = orig_showHighlightNoteOrDialog
     local function showBar(hl, index, pinned)
         if not hl.hold_pos then
             hl.selected_text = nil
@@ -1447,15 +1677,25 @@ function Selection.install()
         hl.highlight_dialog = bar
         UIManager:show(bar, "[ui]")
     end
-    ReaderHighlight.showHighlightNoteOrDialog = function(hl, index) showBar(hl, index) end
-    ReaderHighlight.showHighlightDialog = function(hl, index) showBar(hl, index) end
+    ReaderHighlight.showHighlightNoteOrDialog = function(hl, index)
+        if not Selection.isEnabled() then
+            return orig_showHighlightNoteOrDialog(hl, index)
+        end
+        showBar(hl, index)
+    end
+    ReaderHighlight.showHighlightDialog = function(hl, index)
+        if not Selection.isEnabled() then
+            return orig_showHighlightDialog(hl, index)
+        end
+        showBar(hl, index)
+    end
 
     local saveHighlight = ReaderHighlight.saveHighlight
     ReaderHighlight.saveHighlight = function(hl, ...)
         local index = saveHighlight(hl, ...)
         if hl._ckui_extending then
             hl._ckui_extending = nil
-            if index then
+            if index and Selection.isEnabled() then
                 UIManager:tickAfterNext(function() showBar(hl, index, true) end)
             end
         end
@@ -1464,7 +1704,7 @@ function Selection.install()
 
     Selection.originalMenu = ReaderHighlight.onShowHighlightMenu
     ReaderHighlight.onShowHighlightMenu = function(hl, index)
-        if index or not hl.selected_text then
+        if not Selection.isEnabled() or index or not hl.selected_text then
             return Selection.originalMenu(hl, index)
         end
         if not hl.hold_pos then

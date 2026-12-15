@@ -2552,6 +2552,8 @@ local function recalculateDimen(menu, no_recalculate_dimen)
 end
 
 function Library.attach(menu)
+    -- Prevent CoverBrowser.getUpdateItemTableFunc from overwriting our instance methods
+    menu._coverbrowser_overridden = true
     menu._recalculateDimen = recalculateDimen
     menu.updateItems = updateItems
     menu.getPageNumber = getPageNumber

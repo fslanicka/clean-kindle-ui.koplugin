@@ -50,6 +50,10 @@ A clean, Kindle-inspired UI plugin for [KOReader](https://koreader.rocks/) that 
 - Clean Kindle-style library toolbar, grid/list views, search, sort, and collection management.
 - Elegant italic 3-line book description preview at the top of the `⋮` book menu (tap to open the full *Book description*).
 
+### 6. Configurable Text Selection Bar (`ckui/selection.lua`)
+- Toggle **Selection bar** On/Off in **Tools → Clean Kindle UI** (Off restores KOReader's standard highlight dialog).
+- Customize **Selection bar items** from standard KOReader actions and actions registered by other plugins via `_highlight_buttons` (up to 5 items including **More**, preserving KOReader's menu order).
+
 ---
 
 ## Installation

@@ -1,5 +1,6 @@
 local InfoMessage = require("ui/widget/infomessage")
 local Panel = require("ckui/panel")
+local Selection = require("ckui/selection")
 local UIManager = require("ui/uimanager")
 local filemanagerutil = require("apps/filemanager/filemanagerutil")
 local _ = require("gettext")
@@ -40,7 +41,7 @@ local function readMetaVersion()
             return meta.version
         end
     end
-    return "0.3.0"
+    return "0.4.0"
 end
 
 local Settings = {}
@@ -202,6 +203,65 @@ local function quickItems(ui)
     return items
 end
 
+local function selectionItems(ui)
+    local available = Selection.availableItems(ui)
+    local max_selectable = Selection.maxSelectable(#available)
+    local function activeCount()
+        local chosen = Selection.chosen()
+        local count = 0
+        for _i, entry in ipairs(available) do
+            if indexOf(chosen, entry.id) then
+                count = count + 1
+            end
+        end
+        return count
+    end
+    local items = {}
+    for _i, entry in ipairs(available) do
+        local id, label = entry.id, entry.text
+        local function checked()
+            return indexOf(Selection.chosen(), id) ~= nil
+        end
+        table.insert(items, {
+            text_func = function()
+                if not checked() and activeCount() >= max_selectable then
+                    return T(_("%1 (too many selected)"), label)
+                end
+                return label
+            end,
+            keep_menu_open = true,
+            checked_func = checked,
+            enabled_func = function()
+                if checked() then return activeCount() > 1 end
+                return activeCount() < max_selectable
+            end,
+            callback = function(touchmenu)
+                local list = Selection.chosen()
+                local at = indexOf(list, id)
+                if at then
+                    table.remove(list, at)
+                else
+                    table.insert(list, id)
+                end
+                Selection.saveItems(list)
+                touchmenu:updateItems()
+            end,
+        })
+    end
+    if items[1] then
+        items[#items].separator = true
+    end
+    table.insert(items, {
+        text = _("Restore default items"),
+        keep_menu_open = true,
+        callback = function(touchmenu)
+            Selection.saveItems(nil)
+            touchmenu:updateItems()
+        end,
+    })
+    return items
+end
+
 local function menu(ui)
     return {
         text = _("Clean Kindle UI"),
@@ -211,6 +271,25 @@ local function menu(ui)
                 {
                     text = _("Quick panel buttons"),
                     sub_item_table_func = function() return quickItems(ui) end,
+                },
+                {
+                    text = _("Selection bar"),
+                    keep_menu_open = true,
+                    checked_func = function()
+                        return Selection.isEnabled()
+                    end,
+                    callback = function(touchmenu)
+                        Selection.setEnabled(not Selection.isEnabled())
+                        touchmenu:updateItems()
+                    end,
+                },
+                {
+                    text = _("Selection bar items"),
+                    enabled_func = function()
+                        return Selection.isEnabled()
+                    end,
+                    separator = true,
+                    sub_item_table_func = function() return selectionItems(ui) end,
                 },
                 {
                     text = _("Two-finger swipe down opens quick panel"),
