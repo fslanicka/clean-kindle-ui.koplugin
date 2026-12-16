@@ -1071,7 +1071,9 @@ end
 
 local function sshPlugin(ui)
     local ssh = ui and ui.SSH
-    return ssh and type(ssh.isRunning) == "function" and type(ssh.onToggleSSHServer) == "function" and ssh
+    -- onToggleSSHServer is wrapped in KOReader's HandlerSandbox, a callable
+    -- table rather than a function, so only isRunning can be type-checked.
+    return ssh and type(ssh.isRunning) == "function" and ssh.onToggleSSHServer and ssh
 end
 
 local function sshTile(panel)
