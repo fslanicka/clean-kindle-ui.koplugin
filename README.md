@@ -1,6 +1,6 @@
 # Clean Kindle UI — KOReader Plugin
 
-A clean, Kindle-inspired UI plugin for [KOReader](https://koreader.rocks/) that brings a unified reading toolbar, `Aa` typography & spacing sheet, Control Center, Go To / Bookmarks drawer, and Kindle-style library view — **strictly UI-only**, without rewriting global KOReader settings, other books, your home folder, or interfering with native bottom status bar settings.
+A clean, Kindle-inspired UI plugin for [KOReader](https://koreader.rocks/) that brings a unified reading toolbar, `Aa` typography & spacing sheet, Control Center, Go To / Bookmarks drawer, and Kindle-style library view — **strictly UI-only**, without automatically rewriting global KOReader settings, other books, your home folder, or interfering with native bottom status bar settings.
 
 **Requires KOReader `v2026.07` or later.**  
 **License: AGPL-3.0**. See [LICENSE](./LICENSE) and [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md).
@@ -51,7 +51,9 @@ A clean, Kindle-inspired UI plugin for [KOReader](https://koreader.rocks/) that 
 
 ### 5. Library & Book Menu (`ckui/library.lua`, `ckui/bookmenu.lua`)
 - Clean Kindle-style library toolbar, grid/list views, search, sort, and collection management.
+- **Lock home folder:** Use **Library → `+` → Lock home folder** after setting a HOME folder to hide its up arrow. Subfolders still have an up arrow. Choose **Unlock home folder** to remove the restriction.
 - Elegant italic 3-line book description preview at the top of the `⋮` book menu (tap to open the full *Book description*).
+- When space is limited, the book menu groups actions under **File actions** and **More actions**. Swipe up or down when the menu spans multiple pages.
 
 ### 6. Configurable Text Selection Bar (`ckui/selection.lua`)
 - Toggle **Selection bar** On/Off in **Tools → Clean Kindle UI** (Off restores KOReader's standard highlight dialog).
