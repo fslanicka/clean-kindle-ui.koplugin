@@ -413,6 +413,7 @@ function Dropdown:layout(buttons, restore_y, restore_notch)
     self.dimen = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h }
     self[1] = self.box
     self.scroll_offset = 1
+    self.previous_offsets = {}
     self:updateVisible()
 end
 
@@ -505,13 +506,24 @@ function Dropdown:onTapDropdown(_ev, ges)
     elseif outside then
         UIManager:close(self)
     elseif item and item.submenu then
-        table.insert(self.stack, { buttons = self.buttons, box_y = self.box_y, notch_x = self.notch_x })
+        table.insert(self.stack, {
+            buttons = self.buttons,
+            box_y = self.box_y,
+            notch_x = self.notch_x,
+            width = self.box.width,
+            scroll_offset = self.scroll_offset,
+            previous_offsets = self.previous_offsets,
+        })
         self:layout(item.submenu, self.box_y, nil)
         UIManager:setDirty("all", "ui")
     elseif item and item.back then
         local previous = table.remove(self.stack)
         if previous then
+            self.min_width = previous.width
             self:layout(previous.buttons, previous.box_y, previous.notch_x)
+            self.scroll_offset = previous.scroll_offset
+            self.previous_offsets = previous.previous_offsets
+            self:updateVisible()
             UIManager:setDirty("all", "ui")
         end
     elseif item and item.extra and item.extra_x and ges.pos.x - self.box_x >= item.extra_x - U(10) then
@@ -544,23 +556,14 @@ end
 
 function Dropdown:onSwipeDropdown(_ev, ges)
     if not self.scrollable then
-        return true
+        return false
     end
     if ges.direction == "north" and self.box.last < #self.items then
+        -- Variable row heights and skipped separators make backward packing asymmetric.
+        table.insert(self.previous_offsets, self.scroll_offset)
         self.scroll_offset = self.box.last + 1
-    elseif ges.direction == "south" and self.box.first > 1 then
-        local first = self.box.first - 1
-        local used = 0
-        while first > 1 do
-            local item = self.items[first]
-            local h = item.separator and self.sep_h or item.h
-            if used + h > self.available_h then
-                break
-            end
-            used = used + h
-            first = first - 1
-        end
-        self.scroll_offset = first + 1
+    elseif ges.direction == "south" and #self.previous_offsets > 0 then
+        self.scroll_offset = table.remove(self.previous_offsets)
     else
         return true
     end
