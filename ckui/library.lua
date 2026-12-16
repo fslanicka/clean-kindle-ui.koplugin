@@ -2274,7 +2274,9 @@ function Library.pagerTap(menu, pos)
 end
 
 local function isHomePath(menu)
-    local path = (menu.path or ""):gsub("/+$", "")
+    -- Collection menus use path = true to draw focus, not to name a folder.
+    if type(menu.path) ~= "string" then return false end
+    local path = menu.path:gsub("/+$", "")
     local home = (G_reader_settings:readSetting("home_dir") or ""):gsub("/+$", "")
     return path ~= "" and home ~= "" and path == home
 end
