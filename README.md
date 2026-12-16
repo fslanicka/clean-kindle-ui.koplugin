@@ -27,7 +27,7 @@ A clean, Kindle-inspired UI plugin for [KOReader](https://koreader.rocks/) that 
 
 ### 2. Reading Toolbar & Footer (`ckui/panel.lua`)
 - Tap the top area while reading for a clean top bar (**Home**, `Aa`, **Go To / TOC**, **Bookmarks**, **Search**, `⋮` **More**) and bottom navigation bar (previous/next chapter, chapter title, `HH:MM` remaining chapter time, interactive progress scrubber, and page browser shortcut).
-- **Page Flip:** Swipe horizontally or tap a side preview to browse one page at a time without moving your reading position. Tap the center preview to jump (with a return shortcut), or tap the space around it or swipe up to cancel. The existing footer continues to control the reading position. On devices without KOReader's thumbnail service, the panel opens without previews.
+- **Page Flip:** Swipe horizontally or tap a side preview to browse one page at a time without moving your reading position. Tap the center preview to jump (with a return shortcut), or tap **Back to [page]** in its lower-right corner to return to the page where Page Flip opened. Tapping around the preview or swiping up closes it at the current reading position. The existing footer continues to control the reading position. On devices without KOReader's thumbnail service, the panel opens without previews.
 - Leaves KOReader's native bottom status bar (`ReaderFooter`) completely untouched so your own status-bar preferences always apply.
 - Optional **Tap bottom edge shows KOReader bottom menu** toggle (off by default) so bottom-edge taps don't conflict with status-bar taps.
 - Suppresses the full-width *"Opening …"* banner when opening a book while preserving normal e-ink refresh behavior.

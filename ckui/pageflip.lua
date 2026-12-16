@@ -20,8 +20,8 @@ function PageFlip.new(panel)
     local thumb, footer = panel.ui.thumbnail, panel.footer
     if not (thumb and thumb.thumbnails_requests and footer.total > 0) then return end
     local w, h = panel.dimen.w, footer.y - panel.panel_h
-    local pad, caption, border = U(10), U(28), U.ceil(1)
-    local area_h = h - 2 * pad - caption
+    local pad, border = U(10), U.ceil(1)
+    local area_h = h - 2 * pad
     local gap, gutter = pad, math.min(U(38), math.floor(w / 8))
     local center_w = w - 2 * (gutter + gap)
     if area_h < U(48) or center_w < U(48) then return end
@@ -40,13 +40,20 @@ function PageFlip.new(panel)
     end
     local y = panel.panel_h + pad
     local forward = (not not panel.ui.view.inverse_reading_order) == BD.mirroredUILayout() and 1 or -1
+    local origin_label = TextWidget:new{
+        text = T(_("Back to %1"), footer.page),
+        face = U.face("cfont", 18),
+        bold = true,
+        fgcolor = Blitbuffer.COLOR_WHITE,
+        max_width = center_w - 2 * U(8),
+    }
     return setmetatable({
         panel = panel, thumb = thumb, forward = forward,
+        origin_page = footer.page, origin_label = origin_label,
         region = rect(0, panel.panel_h, w, h),
         center = rect(gutter + gap, y, center_w, area_h),
         left = rect(0, y, gutter, area_h),
         right = rect(w - gutter, y, gutter, area_h),
-        caption_y = y + area_h,
         border = border,
     }, PageFlip)
 end
@@ -79,6 +86,15 @@ function PageFlip:locate(card, image)
     local y = box.y + math.floor((box.h - h) / 2)
     local left, right = math.max(box.x, x - b), math.min(box.x + box.w, x + w + b)
     card.frame = rect(left, y - b, right - left, h + 2 * b)
+    if card.side == "center" then
+        local size = self.origin_label:getSize()
+        local width, height = size.w + 2 * U(8), size.h + 2 * U(5)
+        local inset = U(4)
+        card.back = rect(
+            math.max(box.x, right - inset - width),
+            math.max(box.y, y + h + b - inset - height),
+            width, height)
+    end
     if image then
         local draw_x = math.max(x, left)
         local draw_w = math.min(x + w, right) - draw_x
@@ -103,9 +119,6 @@ function PageFlip:setPage(page, total)
     if page == self.page and total == self.total then return end
     self:cancel()
     self.page, self.total = page, total
-    if self.caption then self.caption:free() end
-    self.caption = TextWidget:new{ text = T(_("Preview: Page %1 of %2"), page, total),
-        face = U.face("cfont", 14), max_width = self.region.w }
     self:clearCards()
     local batch = {}
     self.batch = batch
@@ -135,6 +148,14 @@ end
 function PageFlip:tap(pos)
     for _, side in ipairs({ "center", "left", "right" }) do
         local card = self.cards[side]
+        if card and card.back and card.back:contains(pos) then
+            local ui = self.panel.ui
+            UIManager:close(self.panel)
+            if ui:getCurrentPage() ~= self.origin_page then
+                ui:handleEvent(Event:new("GotoPage", self.origin_page))
+            end
+            return true
+        end
         if card and card.frame:contains(pos) then
             if side == "center" then
                 local ui, page = self.panel.ui, self.page
@@ -171,13 +192,19 @@ function PageFlip:paintTo(bb)
         end
         bb:paintBorder(f.x, f.y, f.w, f.h, self.border, Blitbuffer.COLOR_BLACK)
     end
-    self.caption:paintTo(bb, math.floor((r.w - self.caption:getSize().w) / 2), self.caption_y + U(4))
+    local center = self.cards.center
+    if center then
+        local back = center.back
+        bb:paintRect(back.x, back.y, back.w, back.h, Blitbuffer.COLOR_BLACK)
+        bb:paintBorder(back.x, back.y, back.w, back.h, self.border, Blitbuffer.COLOR_WHITE)
+        self.origin_label:paintTo(bb, back.x + U(8), back.y + U(5))
+    end
 end
 
 function PageFlip:close()
     self:cancel()
     self:clearCards()
-    if self.caption then self.caption:free() end
+    self.origin_label:free()
 end
 
 return PageFlip
