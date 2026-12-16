@@ -1995,20 +1995,6 @@ function Cell:free()
     if self.picked then self.picked:free() end
 end
 
-local function gridGeometry(w, list_h)
-    local pad, gap, top = U(21.27), U(15), U(19)
-    local cell_w = math.floor((w - 2 * pad - (GRID_COLUMNS - 1) * gap) / GRID_COLUMNS)
-    local rows = math.max(1, math.floor((list_h - top + gap) / (math.floor(cell_w * GRID_ASPECT) + gap) + 0.5))
-    return {
-        pad = pad,
-        gap = gap,
-        top = top,
-        rows = rows,
-        cell_w = cell_w,
-        cell_h = math.floor((list_h - top) / rows) - gap,
-    }
-end
-
 local function scheduleExtraction(menu)
     if menu._ckui_extract then
         UIManager:unschedule(menu._ckui_extract)
@@ -2319,11 +2305,12 @@ function UpRow:init()
     local more_size = U(25)
     local more_x = w - pad - U(37.5)
     local right = inside and more_x - U(20) or w - pad
+    local name_left = self.entry and pad + icon + gap or self.text_x
     local name = TextWidget:new{
         text = inside and inside.name or path == home and _("Library") or path:match("([^/]+)$") or path,
         face = U.face("cfont", 18),
         bold = true,
-        max_width = right - pad - icon - gap - U(9.5) - label:getSize().w,
+        max_width = math.max(0, right - name_left - (count > 0 and U(9.5) + label:getSize().w or 0)),
     }
     -- Without an entry this is the locked home folder: keep the title and
     -- item count, but there is nowhere to go back to, so no arrow.
@@ -2383,11 +2370,37 @@ local function hasUp(menu)
     return first ~= nil and first.is_go_up == true
 end
 
+local function gridGeometry(w, list_h)
+    local pad, gap, top = U(21.27), U(15), U(19)
+    local cell_w = math.floor((w - 2 * pad - (GRID_COLUMNS - 1) * gap) / GRID_COLUMNS)
+    local rows = math.max(1, math.floor((list_h - top + gap) / (math.floor(cell_w * GRID_ASPECT) + gap) + 0.5))
+    return {
+        pad = pad,
+        gap = gap,
+        top = top,
+        rows = rows,
+        cell_w = cell_w,
+        cell_h = math.floor((list_h - top) / rows) - gap,
+    }
+end
+
 -- The header row shows for the parent-folder entry, and also in the home
--- folder when lock_home_folder removes that entry, so the Library title and
--- item count stay and the list height does not change between folders.
+-- folder when lock_home_folder removes that entry. On short screens, omit
+-- only this optional HOME header if it would leave unusable space for items.
 local function showHeader(menu)
-    return hasUp(menu) or isHomePath(menu)
+    if hasUp(menu) then return true end
+    if not isHomePath(menu) then return false end
+
+    local top_height = (menu.title_bar and not menu.no_title) and menu.title_bar:getHeight() or 0
+    local available = menu.inner_dimen.h - top_height - pagerHeight()
+    local content_h = available - U(Rows.UP_ROW_HEIGHT) - Toolbar.heightFor(menu)
+    if Library.isGrid(menu) then
+        return gridGeometry(menu.inner_dimen.w, content_h).cell_h >= U(32)
+    end
+    local row_h = menu._ckui_tab == "history" and Rows.HISTORY_ROW_HEIGHT
+        or menu._ckui_tab == "pick" and Rows.PICK_ROW_HEIGHT or Rows.ROW_HEIGHT
+    local perpage = math.max(1, math.floor(content_h / U(row_h) + 0.5))
+    return math.floor(content_h / perpage) >= U(32)
 end
 
 local function getPageNumber(menu, item_number)

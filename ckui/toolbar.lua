@@ -476,9 +476,12 @@ FileManager.onShowPlusMenu = function(fm)
         local locked = G_reader_settings:isTrue("lock_home_folder")
         local row = { {
             text = locked and _("Unlock home folder") or _("Lock home folder"),
+            enabled_func = function()
+                return G_reader_settings:has("home_dir")
+            end,
             callback = function()
                 UIManager:close(fm.plus_dialog)
-                G_reader_settings:saveSetting("lock_home_folder", not locked)
+                G_reader_settings:flipNilOrFalse("lock_home_folder")
                 fm.file_chooser:refreshPath()
             end,
         } }
