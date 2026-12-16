@@ -814,8 +814,15 @@ local function installCoverPage()
         if image then
             local sw, sh = Screen:getWidth(), Screen:getHeight()
             bb:paintRect(x, y, sw, sh, Blitbuffer.COLOR_WHITE)
-            local blit = Screen.night_mode and bb.invertblitFrom or bb.blitFrom
-            blit(bb, image, x + math.floor((sw - image:getWidth()) / 2), y + math.floor((sh - image:getHeight()) / 2), 0, 0, image:getWidth(), image:getHeight())
+            local ix = x + math.floor((sw - image:getWidth()) / 2)
+            local iy = y + math.floor((sh - image:getHeight()) / 2)
+            bb:blitFrom(image, ix, iy, 0, 0, image:getWidth(), image:getHeight())
+            -- Like ImageWidget in night mode: invert the painted rect instead
+            -- of invertblitFrom, which aborts when the cover's blitbuffer type
+            -- differs from the framebuffer (BBRGB24 JPEG cover, BBRGB32 screen).
+            if Screen.night_mode then
+                bb:invertRect(ix, iy, image:getWidth(), image:getHeight())
+            end
         end
     end
     local onCloseWidget = ReaderView.onCloseWidget
