@@ -64,6 +64,10 @@ function Box:paintTo(bb, x, y)
     bb:paintRect(x + b, y + b, self.width - 2 * b, self.height - 2 * b, Blitbuffer.COLOR_WHITE)
     local cy = y + b + self.pad_y
     for _i, item in ipairs(self.items) do
+        item.y = nil
+    end
+    for index = self.first or 1, self.last or #self.items do
+        local item = self.items[index]
         if item.separator then
             local line = U.ceil(1)
             bb:paintRect(x + b, cy + math.floor((self.sep_h - line) / 2), self.width - 2 * b, line, Gray.outline)
@@ -150,6 +154,15 @@ function Box:paintTo(bb, x, y)
             cy = cy + item.h
         end
     end
+    if self.scrollable then
+        local track_x = x + self.width - b - U(6)
+        local track_y = y + b + self.pad_y
+        local track_h = self.height - 2 * (b + self.pad_y)
+        bb:paintRect(track_x, track_y, U(3), track_h, Gray.outline)
+        local thumb_h = math.max(U(24), math.floor(track_h * (self.scroll_height_frac or 1)))
+        local thumb_y = track_y + math.floor((track_h - thumb_h) * (self.scroll_top_frac or 0))
+        bb:paintRect(track_x, thumb_y, U(3), thumb_h, Blitbuffer.COLOR_BLACK)
+    end
 end
 
 function Box:free()
@@ -216,6 +229,8 @@ local function flatten(buttons)
                         snippet = button.snippet,
                         max_lines = button.max_lines,
                         chevron = button.chevron,
+                        submenu = button.submenu,
+                        back = button.back,
                         icon = button.icon,
                         extra = button.extra,
                     })
@@ -229,8 +244,13 @@ local function flatten(buttons)
     return items
 end
 
-function Dropdown:init()
-    local items = flatten(self.buttons)
+function Dropdown:layout(buttons, restore_y, restore_notch)
+    if self.box then
+        self.box:free()
+        self.box = nil
+    end
+    self.buttons = buttons
+    local items = flatten(buttons)
     local m = {}
     for key, value in pairs(DROPDOWN_METRICS) do
         m[key] = self.metrics and self.metrics[key] or value
@@ -310,6 +330,7 @@ function Dropdown:init()
     end
     local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
     local width = math.min(screen_w - 2 * U(21.27), math.max(self.min_width or math.floor(screen_w * 0.4), max_w + 2 * pad_x + 2 * border))
+    self.min_width = width
     local snippet_w = width - 2 * pad_x - 2 * border - U.ceil(2) - U(8)
     for _i, item in ipairs(items) do
         if item.snippet then
@@ -344,16 +365,28 @@ function Dropdown:init()
     local bottom = self.max_bottom or screen_h - U(20)
     local top = self.fit and math.min(self.anchor_top, U(70)) or self.anchor_top
     local available = bottom - top - 2 * (border + pad_y) - seps * sep_h
+    self.scrollable = false
     if rows_h > available then
         local fit = available / rows_h
         rows_h = 0
         for _i, item in ipairs(items) do
             if not item.separator then
-                item.h = math.floor(item.h * fit)
+                local scaled = math.floor(item.h * fit)
+                if self.fit and not item.heading and not item.snippet and not item.small then
+                    -- Never squeeze a tappable row below 28 units;
+                    -- paging below takes over instead.
+                    scaled = math.min(item.h, math.max(scaled, U(28)))
+                end
+                item.h = scaled
                 rows_h = rows_h + item.h
             end
         end
+        if self.fit and rows_h > available then
+            self.scrollable = true
+        end
     end
+    self.available_h = available
+    self.sep_h = sep_h
     local height = 2 * (border + pad_y) + rows_h + seps * sep_h
     self.box = Box:new{
         items = items,
@@ -367,9 +400,11 @@ function Dropdown:init()
         marks = {},
         lead_size = lead_size,
         lead_gap = lead_gap,
+        scrollable = self.scrollable,
     }
     self.box_x = self.anchor_left or (self.anchor_right - width)
-    self.box_y = self.anchor_top
+    self.box_y = restore_y or self.anchor_top
+    self.notch_x = restore_notch
     if self.fit and self.box_y + height > bottom then
         self.box_y = math.max(top, bottom - height)
         self.notch_x = nil
@@ -377,9 +412,57 @@ function Dropdown:init()
     self.items = items
     self.dimen = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h }
     self[1] = self.box
+    self.scroll_offset = 1
+    self:updateVisible()
+end
+
+-- When the menu still does not fit after collapsing and squeezing,
+-- show one page of items at a time; swipes move between pages.
+function Dropdown:updateVisible()
+    local items = self.items
+    if not self.scrollable then
+        self.box.first, self.box.last = 1, #items
+        return
+    end
+    local first = self.scroll_offset
+    while first < #items and items[first].separator do
+        first = first + 1
+    end
+    local used, last = 0, first - 1
+    for index = first, #items do
+        local item = items[index]
+        local h = item.separator and self.sep_h or item.h
+        if last >= first and used + h > self.available_h then
+            break
+        end
+        used = used + h
+        last = index
+    end
+    while last > first and items[last].separator do
+        last = last - 1
+    end
+    self.scroll_offset = first
+    self.box.first, self.box.last = first, last
+    local total, before = 0, 0
+    for index, item in ipairs(items) do
+        local h = item.separator and self.sep_h or item.h
+        total = total + h
+        if index < first then
+            before = before + h
+        end
+    end
+    self.box.scroll_height_frac = total > 0 and used / total or 1
+    self.box.scroll_top_frac = total > used and before / (total - used) or 0
+    self.box.height = used + 2 * (self.box.border + self.box.pad_y)
+end
+
+function Dropdown:init()
+    self.stack = {}
+    self:layout(self.buttons, nil, self.notch_x)
     self.ges_events = {
         TapDropdown = { GestureRange:new{ ges = "tap", range = self.dimen } },
         HoldDropdown = { GestureRange:new{ ges = "hold", range = self.dimen } },
+        SwipeDropdown = { GestureRange:new{ ges = "swipe", range = self.dimen } },
     }
     if Device:hasKeys() and not self.passthrough then
         self.key_events.AnyKeyPressed = { { Device.input.group.Any } }
@@ -421,6 +504,16 @@ function Dropdown:onTapDropdown(_ev, ges)
         return false
     elseif outside then
         UIManager:close(self)
+    elseif item and item.submenu then
+        table.insert(self.stack, { buttons = self.buttons, box_y = self.box_y, notch_x = self.notch_x })
+        self:layout(item.submenu, self.box_y, nil)
+        UIManager:setDirty("all", "ui")
+    elseif item and item.back then
+        local previous = table.remove(self.stack)
+        if previous then
+            self:layout(previous.buttons, previous.box_y, previous.notch_x)
+            UIManager:setDirty("all", "ui")
+        end
     elseif item and item.extra and item.extra_x and ges.pos.x - self.box_x >= item.extra_x - U(10) then
         item.extra.callback()
     elseif item and item.enabled and item.callback then
@@ -446,6 +539,33 @@ function Dropdown:onHoldDropdown(_ev, ges)
         end
         item.hold_callback()
     end
+    return true
+end
+
+function Dropdown:onSwipeDropdown(_ev, ges)
+    if not self.scrollable then
+        return true
+    end
+    if ges.direction == "north" and self.box.last < #self.items then
+        self.scroll_offset = self.box.last + 1
+    elseif ges.direction == "south" and self.box.first > 1 then
+        local first = self.box.first - 1
+        local used = 0
+        while first > 1 do
+            local item = self.items[first]
+            local h = item.separator and self.sep_h or item.h
+            if used + h > self.available_h then
+                break
+            end
+            used = used + h
+            first = first - 1
+        end
+        self.scroll_offset = first + 1
+    else
+        return true
+    end
+    self:updateVisible()
+    UIManager:setDirty("all", "ui")
     return true
 end
 
@@ -884,28 +1004,38 @@ function Toolbar.present(fn, anchor, skip, arrange)
     end
     local rows, metrics = captured.buttons or {}, nil
     if arrange then
-        rows, metrics = arrange(rows)
+        local screen_h = Screen:getHeight()
+        local top = anchor.fit and math.min(anchor.top, U(70)) or anchor.top
+        local available = (screen_h - U(20) - top) * 100 / U(100)
+        rows, metrics = arrange(rows, available)
     end
-    local buttons = {}
-    for _i, row in ipairs(rows) do
-        local new_row = {}
-        for _i, button in ipairs(row) do
-            if skip and skip(button) then goto continue end
-            local copy = {}
-            for k, v in pairs(button) do copy[k] = v end
-            if button.callback then
-                copy.callback = run(button.callback)
+    local function copyRows(source)
+        local copied = {}
+        for _i, row in ipairs(source) do
+            local new_row = {}
+            for _j, button in ipairs(row) do
+                if skip and skip(button) then goto continue end
+                local copy = {}
+                for k, v in pairs(button) do copy[k] = v end
+                if button.callback then
+                    copy.callback = run(button.callback)
+                end
+                if button.hold_callback then
+                    copy.hold_callback = run(button.hold_callback)
+                end
+                if button.submenu then
+                    copy.submenu = copyRows(button.submenu)
+                end
+                table.insert(new_row, copy)
+                ::continue::
             end
-            if button.hold_callback then
-                copy.hold_callback = run(button.hold_callback)
+            if #new_row > 0 or #row == 0 then
+                table.insert(copied, new_row)
             end
-            table.insert(new_row, copy)
-            ::continue::
         end
-        if #new_row > 0 or #row == 0 then
-            table.insert(buttons, new_row)
-        end
+        return copied
     end
+    local buttons = copyRows(rows)
     dropdown = Dropdown:new{
         buttons = buttons,
         metrics = metrics,
