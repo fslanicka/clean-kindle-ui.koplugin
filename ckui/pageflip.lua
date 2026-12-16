@@ -20,18 +20,24 @@ function PageFlip.new(panel)
     local thumb, footer = panel.ui.thumbnail, panel.footer
     if not (thumb and thumb.thumbnails_requests and footer.total > 0) then return end
     local w, h = panel.dimen.w, footer.y - panel.panel_h
-    local pad, gap, caption = U(10), U(20), U(28)
+    local pad, caption, border = U(10), U(28), U.ceil(1)
     local area_h = h - 2 * pad - caption
-    if area_h < U(48) then return end
-    -- The center page keeps the screen aspect ratio, so its width follows
-    -- from the available height. Sizing the center box to that width leaves
-    -- only gap between the pages and gives the rest to the side previews,
-    -- instead of empty margins inside an oversized center box.
-    local min_gutter = math.min(U(38), math.floor(w / 8))
-    local page_w = math.floor(area_h * panel.dimen.w / panel.dimen.h)
-    local center_w = math.min(page_w, w - 2 * (min_gutter + gap))
-    if center_w < U(48) then return end
-    local gutter = math.floor((w - center_w) / 2) - gap
+    local gap, gutter = pad, math.min(U(38), math.floor(w / 8))
+    local center_w = w - 2 * (gutter + gap)
+    if area_h < U(48) or center_w < U(48) then return end
+    if panel.ui.rolling then
+        -- Reflowable thumbnails use the screen aspect minus the cropped status bar.
+        -- Fixed-layout thumbnails use the native page aspect and need the original width.
+        local page_h = panel.dimen.h - panel.ui.document:getHeaderHeight()
+        if page_h > 0 then
+            local fitted_w = math.ceil((area_h - 2 * border) * w / page_h) + 2 * border
+            local fitted_gap = U(20)
+            local fitted_gutter = math.floor((w - fitted_w) / 2) - fitted_gap
+            if fitted_gutter > gutter and fitted_w >= U(48) then
+                gap, gutter, center_w = fitted_gap, fitted_gutter, fitted_w
+            end
+        end
+    end
     local y = panel.panel_h + pad
     local forward = (not not panel.ui.view.inverse_reading_order) == BD.mirroredUILayout() and 1 or -1
     return setmetatable({
@@ -41,7 +47,7 @@ function PageFlip.new(panel)
         left = rect(0, y, gutter, area_h),
         right = rect(w - gutter, y, gutter, area_h),
         caption_y = y + area_h,
-        border = U.ceil(1),
+        border = border,
     }, PageFlip)
 end
 
