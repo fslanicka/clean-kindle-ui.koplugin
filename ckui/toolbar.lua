@@ -470,6 +470,27 @@ local Toolbar = {
 
 FileManager.onShowPlusMenu = function(fm)
     local _title, buttons = fm:getPlusDialogButtons()
+    if not fm.selected_files then
+        -- Stock lock_home_folder support, surfaced next to the HOME rows:
+        -- locked, the home folder has no parent entry and no back arrow.
+        local locked = G_reader_settings:isTrue("lock_home_folder")
+        local row = { {
+            text = locked and _("Unlock home folder") or _("Lock home folder"),
+            callback = function()
+                UIManager:close(fm.plus_dialog)
+                G_reader_settings:saveSetting("lock_home_folder", not locked)
+                fm.file_chooser:refreshPath()
+            end,
+        } }
+        local at = #buttons + 1
+        for i, buttons_row in ipairs(buttons) do
+            if buttons_row[1] and buttons_row[1].text == _("Go to HOME folder") then
+                at = i + 1
+                break
+            end
+        end
+        table.insert(buttons, at, row)
+    end
     local anchor = fm._ckui_plus_anchor
     fm._ckui_plus_anchor = nil
     fm.plus_dialog = Dropdown:new{
