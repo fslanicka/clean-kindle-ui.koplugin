@@ -925,10 +925,12 @@ local function normalizeHistoryStatuses(statuses)
 end
 
 -- Stock KOReader stores a single history status in history_filter. Keep
--- that setting valid as a fallback (the first selected status, or "all")
--- while the full multi-status selection lives in our own ckui_* setting.
+-- that setting valid as a fallback (Finished when selected, otherwise the
+-- first selected status, or "all") while the full multi-status selection
+-- lives in our own ckui_* setting.
 local function historyStockFilter(statuses)
     if statuses then
+        if statuses.complete then return "complete" end
         for _i, status in ipairs(HISTORY_STATUSES) do
             if statuses[status] then return status end
         end
