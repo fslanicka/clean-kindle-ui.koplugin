@@ -50,7 +50,7 @@ function PageFlip.new(panel)
         }
     end
     local origin_label = backLabel(T(_("Back to %1"), footer.page))
-    if origin_label:getSize().w > U(150) then
+    if origin_label:isTruncated() or origin_label:getSize().w > U(150) then
         -- Absurd page numbers would truncate to a useless partial number;
         -- a plain label stays readable and keeps the button a sane width.
         origin_label:free()
@@ -143,7 +143,10 @@ function PageFlip:setPage(page, total)
             self.center.h - 2 * self.border, batch, function(tile, id, async)
                 if id ~= self.batch or not (tile and tile.bb) then return end
                 self:locate(card, tile.bb)
-                if async then UIManager:setDirty(self.panel, "ui", box) end
+                -- The back button sits outside the centre box, over the
+                -- next-page strip, and its vertical position can move when
+                -- the centre thumbnail arrives, so refresh the whole area.
+                if async then UIManager:setDirty(self.panel, "ui", side == "center" and self.region or box) end
             end)
     end
     request("center", page, self.center)
