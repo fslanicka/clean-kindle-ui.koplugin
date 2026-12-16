@@ -27,6 +27,7 @@ A clean, Kindle-inspired UI plugin for [KOReader](https://koreader.rocks/) that 
 
 ### 2. Reading Toolbar & Footer (`ckui/panel.lua`)
 - Tap the top area while reading for a clean top bar (**Home**, `Aa`, **Go To / TOC**, **Bookmarks**, **Search**, `⋮` **More**) and bottom navigation bar (previous/next chapter, chapter title, `HH:MM` remaining chapter time, interactive progress scrubber, and page browser shortcut).
+- **Page Flip:** Swipe horizontally or tap a side preview to browse one page at a time without moving your reading position. Tap the center preview to jump (with a return shortcut), or tap the space around it or swipe up to cancel. The existing footer continues to control the reading position. On devices without KOReader's thumbnail service, the panel opens without previews.
 - Leaves KOReader's native bottom status bar (`ReaderFooter`) completely untouched so your own status-bar preferences always apply.
 - Optional **Tap bottom edge shows KOReader bottom menu** toggle (off by default) so bottom-edge taps don't conflict with status-bar taps.
 - Suppresses the full-width *"Opening …"* banner when opening a book while preserving normal e-ink refresh behavior.
@@ -40,10 +41,12 @@ A clean, Kindle-inspired UI plugin for [KOReader](https://koreader.rocks/) that 
   - **Word spacing** (`1–5`, default `1`)
   - One-tap **Reset to default**.
 - **Layout & Defaults:** Margins, orientation, 3-state alignment (**Justified** / **Left** / **Publisher**), publisher style & fonts, and one-tap **Defaults** (font size `4`, contrast `2`, line spacing `2`, paragraph & word spacing `1`, narrowest margins, justified alignment).
+- **Layout → Invert Images** uses KOReader's per-book switch for image inversion in night mode.
 
 ### 4. Control Center (`ckui/panel.lua`, `ckui/settings.lua`)
 - Swipe down from the top edge (or enable **Two-finger swipe down opens Control Centre** for Android devices).
 - Customizable quick-action tiles: **Rotation**, **Dark Mode**, **Wi-Fi**, **Bluetooth**, **LocalSend**, **Calibre**, **Sync progress (push / pull)** (KOSync), **Bookmarks**, **Collections**, **Reading statistics**, **Sleep**, **All Settings**, and more.
+- **SSH server:** Enable the optional **SSH** tile in **All Settings → Tools → Clean Kindle UI → Quick panel buttons**. It appears only when KOReader's SSH plugin is loaded and toggles the server using its existing configuration.
 - Frontlight **Brightness** and **Warmth** sliders with schedule support (`ckui/warmth.lua`).
 
 ### 5. Library & Book Menu (`ckui/library.lua`, `ckui/bookmenu.lua`)

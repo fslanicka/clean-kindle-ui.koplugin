@@ -23,6 +23,7 @@ local _ = require("gettext")
 local Backup = require("ckui/backup")
 local BookMenu = require("ckui/bookmenu")
 local Common = require("ckui/common")
+local PageFlip = require("ckui/pageflip")
 local Rotation = require("ckui/rotation")
 local T = require("ffi/util").template
 local Screen = Device.screen
@@ -1068,6 +1069,31 @@ local function localSendTile(panel)
     }
 end
 
+local function sshPlugin(ui)
+    local ssh = ui and ui.SSH
+    return ssh and type(ssh.isRunning) == "function" and type(ssh.onToggleSSHServer) == "function" and ssh
+end
+
+local function sshTile(panel)
+    local ssh = sshPlugin(panel.ui)
+    return {
+        icon = function()
+            local ok, running = pcall(ssh.isRunning, ssh)
+            if not ok then
+                require("logger").warn("Clean Kindle UI: Cannot read SSH server state:", running)
+                return "ssh-off.svg"
+            end
+            return running and "ssh-on.svg" or "ssh-off.svg"
+        end,
+        label = _("SSH"),
+        toggle = true,
+        run = function()
+            ssh:onToggleSSHServer()
+            redrawLater(panel)
+        end,
+    }
+end
+
 local function hitsAction(action, pos)
     for _i, rect in ipairs(action.hits or {}) do
         if rect:contains(pos) then return true end
@@ -1155,6 +1181,7 @@ local CATALOG = {
     },
     { id = "bluetooth", supported = bluetoothPlugin, build = bluetoothTile },
     { id = "localsend", supported = localSend, build = localSendTile },
+    { id = "ssh", supported = sshPlugin, build = sshTile },
     { id = "calibre", build = calibreTile },
     {
         id = "sync",
@@ -1537,6 +1564,7 @@ function Panel:init()
         self.panel_h = top_h + 2 * gap + cap + self.bottom_line
         if self.ui and self.ui.document then
             self.footer = readingFooter(self.ui)
+            self.page_flip = PageFlip.new(self)
         end
     end
     self.ges_events = {
@@ -1674,6 +1702,11 @@ function Panel:valueAt(slider, x)
 end
 
 function Panel:onPanPanel(_ev, ges)
+    local start = ges.start_pos or ges.pos
+    if self.page_flip and self.page_flip.region:contains(start) then
+        self.page_flip_pan = start
+        return true
+    end
     local footer = self.footer
     if footer and not self.footer_hidden and ges.pos.y >= footer.y + U(104)
             and ges.pos.x >= footer.track_x0 - U(20) then
@@ -1694,7 +1727,14 @@ function Panel:onPanReleasePanel(_ev, ges)
         local frac = footer.drag_frac
         footer.drag_frac = nil
         self:footerSeek(frac)
+    elseif self.page_flip_pan then
+        local dx = ges.pos.x - self.page_flip_pan.x
+        local dy = ges.pos.y - self.page_flip_pan.y
+        if math.abs(dx) >= U(24) and math.abs(dx) > math.abs(dy) then
+            self.page_flip:step(dx < 0 and 1 or -1)
+        end
     end
+    self.page_flip_pan = nil
     return true
 end
 
@@ -1773,6 +1813,7 @@ function Panel:paintTo(bb, x, y)
         end
     else
         self.title:paintTo(bb, self.title_x, self.title_y)
+        if self.page_flip then self.page_flip:paintTo(bb) end
     end
     bb:paintRect(0, self.panel_h - self.bottom_line, w, self.bottom_line, Blitbuffer.COLOR_BLACK)
     if self.footer and not self.footer_hidden then
@@ -1786,6 +1827,7 @@ end
 
 function Panel:dirtyRegions(fn)
     fn(Geom:new{ x = 0, y = 0, w = self.dimen.w, h = self.panel_h })
+    if self.page_flip then fn(self.page_flip.region) end
     if self.footer and not self.footer_hidden then
         fn(self:footerRegion())
     end
@@ -1850,6 +1892,7 @@ end
 function Panel:rebuildFooter()
     if not (self.footer and self.ui and self.ui.document) then return end
     self.footer = readingFooter(self.ui)
+    if self.page_flip then self.page_flip:setPage(self.footer.page, self.footer.total) end
     UIManager:setDirty(self, "ui", self:footerRegion())
 end
 
@@ -1895,6 +1938,7 @@ function Panel:onTapPanel(_ev, ges)
         return true
     end
     if pos.y > self.panel_h then
+        if self.page_flip and self.page_flip:tap(pos) then return true end
         UIManager:close(self)
         return true
     end
@@ -1959,6 +2003,7 @@ end
 function Panel:onSwipePanel(_ev, ges)
     local opening = self.opening
     self.opening = nil
+    self.page_flip_pan = nil
     if opening and opening.x == ges.pos.x and opening.y == ges.pos.y then
         return true
     end
@@ -1967,11 +2012,18 @@ function Panel:onSwipePanel(_ev, ges)
     elseif ges.direction == "south" and self.kind == "reader" then
         UIManager:close(self)
         Panel.showQuick(self.ui)
+    elseif self.page_flip and self.page_flip.region:contains(ges.pos) then
+        if ges.direction == "west" then
+            self.page_flip:step(1)
+        elseif ges.direction == "east" then
+            self.page_flip:step(-1)
+        end
     end
     return true
 end
 
 function Panel:onShow()
+    if self.page_flip then self.page_flip:setPage(self.footer.page, self.footer.total) end
     self:dirtyRegions(function(region)
         UIManager:setDirty(self, function() return "ui", region end)
     end)
@@ -1987,6 +2039,7 @@ function Panel:onResume()
 end
 
 function Panel:onCloseWidget()
+    if self.page_flip then self.page_flip:close() end
     if self.follow_auto then
         UIManager:unschedule(self.follow_auto)
     end

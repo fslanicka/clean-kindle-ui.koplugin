@@ -1337,5 +1337,6 @@ GoTo.Notes = Notes
 GoTo.paintRibbon = paintBookmark
 GoTo.fillRibbon = paintRibbon
 GoTo.dismissReturn = ReturnBar.dismiss
+GoTo.jumpWithReturn = ReturnBar.jump
 
 return GoTo

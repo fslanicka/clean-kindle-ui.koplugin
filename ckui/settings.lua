@@ -19,6 +19,7 @@ local BUTTON_NAMES = {
     wifi = _("Wi-Fi"),
     bluetooth = _("Bluetooth"),
     localsend = _("LocalSend"),
+    ssh = _("SSH server"),
     calibre = _("Calibre wireless connection"),
     sync = _("Sync progress (push)"),
     sync_pull = _("Sync progress (pull)"),
@@ -41,7 +42,7 @@ local function readMetaVersion()
             return meta.version
         end
     end
-    return "0.4.0"
+    return "0.5.0"
 end
 
 local Settings = {}

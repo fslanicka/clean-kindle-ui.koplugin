@@ -691,7 +691,7 @@ function Sheet:buildLayout()
 end
 
 
--- Publisher style/fonts choices at the bottom of the Layout tab, for
+-- Per-book choices at the bottom of the Layout tab, for
 -- the current book only, applied through KOReader's own ConfigChange +
 -- toggle events (the same path ConfigDialog and CleanUI use), so the
 -- values land in this book's sidecar via configurable and nothing
@@ -744,6 +744,10 @@ function Sheet:buildPublisher()
     end
     if (config.embedded_css or 1) == 1 and has_fonts then
         row(_("Publisher fonts"), "embedded_fonts", "ToggleEmbeddedFonts", R(800))
+    end
+    if type(self.ui.document.setNightmodeImages) == "function" then
+        row(_("Invert Images"), "nightmode_images", "ToggleNightmodeImages",
+            R(690 + 110 * #self.publisher_rows))
     end
 end
 
