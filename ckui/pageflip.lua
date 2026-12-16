@@ -40,13 +40,22 @@ function PageFlip.new(panel)
     end
     local y = panel.panel_h + pad
     local forward = (not not panel.ui.view.inverse_reading_order) == BD.mirroredUILayout() and 1 or -1
-    local origin_label = TextWidget:new{
-        text = T(_("Back to %1"), footer.page),
-        face = U.face("cfont", 18),
-        bold = true,
-        fgcolor = Blitbuffer.COLOR_WHITE,
-        max_width = center_w - 2 * U(8),
-    }
+    local function backLabel(text)
+        return TextWidget:new{
+            text = text,
+            face = U.face("cfont", 18),
+            bold = true,
+            fgcolor = Blitbuffer.COLOR_WHITE,
+            max_width = math.min(center_w, w) - 2 * U(8),
+        }
+    end
+    local origin_label = backLabel(T(_("Back to %1"), footer.page))
+    if origin_label:getSize().w > U(150) then
+        -- Absurd page numbers would truncate to a useless partial number;
+        -- a plain label stays readable and keeps the button a sane width.
+        origin_label:free()
+        origin_label = backLabel(_("Back to reading"))
+    end
     return setmetatable({
         panel = panel, thumb = thumb, forward = forward,
         origin_page = footer.page, origin_label = origin_label,
@@ -87,11 +96,14 @@ function PageFlip:locate(card, image)
     local left, right = math.max(box.x, x - b), math.min(box.x + box.w, x + w + b)
     card.frame = rect(left, y - b, right - left, h + 2 * b)
     if card.side == "center" then
+        -- Bottom-right of the whole preview area, overlapping the next-page
+        -- strip: same inset from the right edge as from the page's bottom
+        -- edge, which all three frames share.
         local size = self.origin_label:getSize()
         local width, height = size.w + 2 * U(8), size.h + 2 * U(5)
         local inset = U(4)
         card.back = rect(
-            math.max(box.x, right - inset - width),
+            math.max(self.region.x, self.region.x + self.region.w - inset - width),
             math.max(box.y, y + h + b - inset - height),
             width, height)
     end
@@ -148,7 +160,7 @@ end
 function PageFlip:tap(pos)
     for _, side in ipairs({ "center", "left", "right" }) do
         local card = self.cards[side]
-        if card and card.back and card.back:contains(pos) then
+        if card and card.back and self.page ~= self.origin_page and card.back:contains(pos) then
             local ui = self.panel.ui
             UIManager:close(self.panel)
             if ui:getCurrentPage() ~= self.origin_page then
@@ -193,7 +205,7 @@ function PageFlip:paintTo(bb)
         bb:paintBorder(f.x, f.y, f.w, f.h, self.border, Blitbuffer.COLOR_BLACK)
     end
     local center = self.cards.center
-    if center then
+    if center and self.page ~= self.origin_page then
         local back = center.back
         bb:paintRect(back.x, back.y, back.w, back.h, Blitbuffer.COLOR_BLACK)
         bb:paintBorder(back.x, back.y, back.w, back.h, self.border, Blitbuffer.COLOR_WHITE)
