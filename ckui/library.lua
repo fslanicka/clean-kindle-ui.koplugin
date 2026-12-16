@@ -69,6 +69,7 @@ local VIEW = "ckui_library_view"
 local GROUP_SERIES = "ckui_group_series"
 local SORT_FIRST = "ckui_sort_first"
 local SORT_SECOND = "ckui_sort_second"
+local HISTORY_FILTER = "ckui_history_filter"
 local GRID = "grid"
 local LIST = "list"
 local GRID_COLUMNS = 3
@@ -904,6 +905,124 @@ local function activeCollection()
     end
 end
 
+local HISTORY_STATUSES = { "new", "reading", "abandoned", "complete", "deleted" }
+local HISTORY_STATUS_SET = {}
+for _i, status in ipairs(HISTORY_STATUSES) do
+    HISTORY_STATUS_SET[status] = true
+end
+
+local function normalizeHistoryStatuses(statuses)
+    if type(statuses) ~= "table" then return nil end
+    local normalized, count = {}, 0
+    for _i, status in ipairs(HISTORY_STATUSES) do
+        if statuses[status] then
+            normalized[status] = true
+            count = count + 1
+        end
+    end
+    if count == 0 or count == #HISTORY_STATUSES then return nil end
+    return normalized
+end
+
+-- Stock KOReader stores a single history status in history_filter. Keep
+-- that setting valid as a fallback (the first selected status, or "all")
+-- while the full multi-status selection lives in our own ckui_* setting.
+local function historyStockFilter(statuses)
+    if statuses then
+        for _i, status in ipairs(HISTORY_STATUSES) do
+            if statuses[status] then return status end
+        end
+    end
+    return "all"
+end
+
+local function saveHistoryStatuses(manager, statuses)
+    statuses = normalizeHistoryStatuses(statuses)
+    manager._ckui_history_statuses = statuses
+    manager.filter = historyStockFilter(statuses)
+    if statuses then
+        G_reader_settings:saveSetting(HISTORY_FILTER, { statuses = statuses, stock = manager.filter })
+    else
+        G_reader_settings:delSetting(HISTORY_FILTER)
+    end
+    G_reader_settings:saveSetting("history_filter", manager.filter)
+    return statuses
+end
+
+local function syncHistoryStatuses(manager)
+    local saved = G_reader_settings:readSetting(HISTORY_FILTER)
+    if manager.filter == nil then
+        local statuses = type(saved) == "table" and normalizeHistoryStatuses(saved.statuses) or nil
+        manager._ckui_history_statuses = statuses
+        manager.filter = historyStockFilter(statuses)
+        return statuses
+    end
+    if type(saved) == "table" then
+        local statuses = normalizeHistoryStatuses(saved.statuses)
+        if statuses and saved.stock == historyStockFilter(statuses) and manager.filter == saved.stock then
+            manager._ckui_history_statuses = statuses
+            return statuses
+        end
+    end
+    -- No saved selection, or the stock single-status filter was changed
+    -- outside Clean Kindle UI: adopt the stock value instead of
+    -- resurrecting a stale multi-status selection.
+    local statuses = HISTORY_STATUS_SET[manager.filter] and { [manager.filter] = true } or nil
+    manager._ckui_history_statuses = statuses
+    manager.filter = historyStockFilter(statuses)
+    if saved ~= nil then
+        saveHistoryStatuses(manager, statuses)
+    end
+    return statuses
+end
+
+local function installHistoryFilter()
+    local FileManagerHistory = require("apps/filemanager/filemanagerhistory")
+    if FileManagerHistory._ckui_history_filter then return end
+    FileManagerHistory._ckui_history_filter = true
+
+    local updateItemTable = FileManagerHistory.updateItemTable
+    FileManagerHistory.updateItemTable = function(manager)
+        local statuses = syncHistoryStatuses(manager)
+        if statuses and not manager.statuses_fetched then
+            manager:fetchStatuses(false)
+        end
+        return updateItemTable(manager)
+    end
+
+    local isItemMatch = FileManagerHistory.isItemMatch
+    FileManagerHistory.isItemMatch = function(manager, item)
+        local statuses = manager._ckui_history_statuses
+        if not statuses then return isItemMatch(manager, item) end
+        -- Reuse the stock search/collection matching; only the final
+        -- single-status comparison is widened to the selected set.
+        local filter = manager.filter
+        manager.filter = statuses[item.status] and item.status or "__ckui_no_match__"
+        local ok, result = pcall(isItemMatch, manager, item)
+        manager.filter = filter
+        if not ok then error(result, 0) end
+        return result
+    end
+
+    local getBookListTitle = FileManagerHistory.getBookListTitle
+    FileManagerHistory.getBookListTitle = function(manager, item_table)
+        local title, subtitle = getBookListTitle(manager, item_table)
+        local statuses = manager._ckui_history_statuses
+        if statuses and not manager.search_string and not manager.selected_collections then
+            local parts = {}
+            for _i, status in ipairs(HISTORY_STATUSES) do
+                if statuses[status] then
+                    table.insert(parts, BookList.getBookStatusString(status))
+                end
+            end
+            if #parts > 1 then
+                subtitle = table.concat(parts, ", ")
+            end
+        end
+        return title, subtitle
+    end
+end
+
 local function installCollectionFilter()
     local show_file = FileChooser.show_file
     FileChooser.show_file = function(chooser, filename, fullpath)
@@ -936,6 +1055,7 @@ end
 function Library.install()
     if BookList.collates.ckui_title then return end
     installCollectionFilter()
+    installHistoryFilter()
     installFolderFilter()
     installListing()
     Series.install()
@@ -2598,8 +2718,6 @@ local Sheet = InputContainer:extend{
 
 local STATUSES = { "new", "reading", "abandoned", "complete" }
 
-local HISTORY_STATUSES = { "new", "reading", "abandoned", "complete", "deleted" }
-
 local COLLECTION_LINES = 4
 
 local function collectionSection(collections, current, choose)
@@ -2622,17 +2740,6 @@ local function collectionSection(collections, current, choose)
         })
     end
     return { key = "collections", title = _("Collections"), max_lines = COLLECTION_LINES, rows = { chips } }
-end
-
-local function filterLabel(status, collection, collections)
-    local parts = {}
-    if status then
-        table.insert(parts, BookList.getBookStatusString(status))
-    end
-    if collection then
-        table.insert(parts, collections:getCollectionTitle(collection))
-    end
-    return parts[1] and table.concat(parts, " · ") or nil
 end
 
 local function filterSections(fm)
@@ -2672,17 +2779,29 @@ local function filterSections(fm)
 end
 
 local function historySections(manager)
+    local current_statuses = manager._ckui_history_statuses
     local function chip(status)
         return {
-            text = BookList.getBookStatusString(status),
-            selected = manager.filter == status,
+            text = BookList.getBookStatusString(status or "all"),
+            selected = (current_statuses == nil and status == nil)
+                or (current_statuses ~= nil and status ~= nil and current_statuses[status] == true),
+            toggle = status ~= nil,
             action = function()
-                manager.filter = status
+                if status == nil then
+                    saveHistoryStatuses(manager, nil)
+                else
+                    local statuses = {}
+                    for key, value in pairs(manager._ckui_history_statuses or {}) do
+                        statuses[key] = value
+                    end
+                    statuses[status] = not statuses[status] or nil
+                    saveHistoryStatuses(manager, statuses)
+                end
                 manager:updateItemTable()
             end,
         }
     end
-    local chips = { chip("all") }
+    local chips = { chip(nil) }
     for _i, status in ipairs(HISTORY_STATUSES) do
         table.insert(chips, chip(status))
     end
@@ -2733,13 +2852,26 @@ function Library.clearFilters(fm)
 end
 
 function Library.historyFilterLabel(manager)
-    local status = manager.filter ~= "all" and manager.filter or nil
+    local parts = {}
+    local statuses = manager._ckui_history_statuses
+    if statuses then
+        for _i, status in ipairs(HISTORY_STATUSES) do
+            if statuses[status] then
+                table.insert(parts, BookList.getBookStatusString(status))
+            end
+        end
+    elseif HISTORY_STATUS_SET[manager.filter] then
+        table.insert(parts, BookList.getBookStatusString(manager.filter))
+    end
     local collection = manager.selected_collections and next(manager.selected_collections)
-    return filterLabel(status, collection, manager.ui.collections)
+    if collection then
+        table.insert(parts, manager.ui.collections:getCollectionTitle(collection))
+    end
+    return parts[1] and table.concat(parts, " · ") or nil
 end
 
 function Library.clearHistoryFilters(manager)
-    manager.filter = "all"
+    saveHistoryStatuses(manager, nil)
     manager.selected_collections = nil
     manager:updateItemTable()
 end
@@ -3114,6 +3246,7 @@ function Library.showFilters(fm)
 end
 
 function Library.showHistoryFilters(manager)
+    syncHistoryStatuses(manager)
     if not manager.statuses_fetched then
         manager:fetchStatuses(true)
     end
