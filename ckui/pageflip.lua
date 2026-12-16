@@ -20,16 +20,24 @@ function PageFlip.new(panel)
     local thumb, footer = panel.ui.thumbnail, panel.footer
     if not (thumb and thumb.thumbnails_requests and footer.total > 0) then return end
     local w, h = panel.dimen.w, footer.y - panel.panel_h
-    local gutter, pad, caption = math.min(U(38), math.floor(w / 8)), U(10), U(28)
+    local pad, gap, caption = U(10), U(20), U(28)
     local area_h = h - 2 * pad - caption
-    local max_w = w - 2 * (gutter + pad)
-    if area_h < U(48) or max_w < U(48) then return end
+    if area_h < U(48) then return end
+    -- The center page keeps the screen aspect ratio, so its width follows
+    -- from the available height. Sizing the center box to that width leaves
+    -- only gap between the pages and gives the rest to the side previews,
+    -- instead of empty margins inside an oversized center box.
+    local min_gutter = math.min(U(38), math.floor(w / 8))
+    local page_w = math.floor(area_h * panel.dimen.w / panel.dimen.h)
+    local center_w = math.min(page_w, w - 2 * (min_gutter + gap))
+    if center_w < U(48) then return end
+    local gutter = math.floor((w - center_w) / 2) - gap
     local y = panel.panel_h + pad
     local forward = (not not panel.ui.view.inverse_reading_order) == BD.mirroredUILayout() and 1 or -1
     return setmetatable({
         panel = panel, thumb = thumb, forward = forward,
         region = rect(0, panel.panel_h, w, h),
-        center = rect(gutter + pad, y, max_w, area_h),
+        center = rect(gutter + gap, y, center_w, area_h),
         left = rect(0, y, gutter, area_h),
         right = rect(w - gutter, y, gutter, area_h),
         caption_y = y + area_h,
