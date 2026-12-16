@@ -1995,20 +1995,6 @@ function Cell:free()
     if self.picked then self.picked:free() end
 end
 
-local function gridGeometry(w, list_h)
-    local pad, gap, top = U(21.27), U(15), U(19)
-    local cell_w = math.floor((w - 2 * pad - (GRID_COLUMNS - 1) * gap) / GRID_COLUMNS)
-    local rows = math.max(1, math.floor((list_h - top + gap) / (math.floor(cell_w * GRID_ASPECT) + gap) + 0.5))
-    return {
-        pad = pad,
-        gap = gap,
-        top = top,
-        rows = rows,
-        cell_w = cell_w,
-        cell_h = math.floor((list_h - top) / rows) - gap,
-    }
-end
-
 local function scheduleExtraction(menu)
     if menu._ckui_extract then
         UIManager:unschedule(menu._ckui_extract)
@@ -2287,6 +2273,12 @@ function Library.pagerTap(menu, pos)
     return false
 end
 
+local function isHomePath(menu)
+    local path = (menu.path or ""):gsub("/+$", "")
+    local home = (G_reader_settings:readSetting("home_dir") or ""):gsub("/+$", "")
+    return path ~= "" and home ~= "" and path == home
+end
+
 local UpRow = InputContainer:extend{
     entry = nil,
     menu = nil,
@@ -2298,7 +2290,7 @@ function UpRow:init()
     local w, h = self.dimen.w, self.dimen.h
     local pad = U(21.27)
     local icon = U(Toolbar.BACK_ICON)
-    local count = #self.menu.item_table - 1
+    local count = #self.menu.item_table - (self.entry and 1 or 0)
     local path = (self.menu.path or ""):gsub("/+$", "")
     local label = TextWidget:new{
         text = count > 0 and T(_.ngettext("(%1 item)", "(%1 items)", count), count) or "",
@@ -2313,23 +2305,26 @@ function UpRow:init()
     local more_size = U(25)
     local more_x = w - pad - U(37.5)
     local right = inside and more_x - U(20) or w - pad
+    local name_left = self.entry and pad + icon + gap or self.text_x
     local name = TextWidget:new{
         text = inside and inside.name or path == home and _("Library") or path:match("([^/]+)$") or path,
         face = U.face("cfont", 18),
         bold = true,
-        max_width = right - pad - icon - gap - U(9.5) - label:getSize().w,
+        max_width = math.max(0, right - name_left - (count > 0 and U(9.5) + label:getSize().w or 0)),
     }
-    local group = HorizontalGroup:new{
-        align = "center",
-        ImageWidget:new{ original_in_nightmode = false, file = ICONS .. "/arrow-left.svg", width = icon, height = icon, alpha = true },
-        HorizontalSpan:new{ width = gap },
-        name,
-    }
+    -- Without an entry this is the locked home folder: keep the title and
+    -- item count, but there is nowhere to go back to, so no arrow.
+    local group = HorizontalGroup:new{ align = "center" }
+    if self.entry then
+        table.insert(group, ImageWidget:new{ original_in_nightmode = false, file = ICONS .. "/arrow-left.svg", width = icon, height = icon, alpha = true })
+        table.insert(group, HorizontalSpan:new{ width = gap })
+    end
+    table.insert(group, name)
     if count > 0 then
         table.insert(group, HorizontalSpan:new{ width = U(9.5) })
         table.insert(group, label)
     end
-    group.overlap_offset = { arrow_x, center_y - math.floor(group:getSize().h / 2) }
+    group.overlap_offset = { self.entry and arrow_x or self.text_x, center_y - math.floor(group:getSize().h / 2) }
     local border = Toolbar.border()
     self[1] = OverlapGroup:new{
         dimen = Geom:new{ w = w, h = h },
@@ -2364,13 +2359,48 @@ function UpRow:onTapUp(_ev, ges)
         Series.showActions(self.menu, self.series, anchor)
         return true
     end
-    self.menu:onMenuSelect(self.entry)
+    if self.entry then
+        self.menu:onMenuSelect(self.entry)
+    end
     return true
 end
 
 local function hasUp(menu)
     local first = menu.item_table[1]
     return first ~= nil and first.is_go_up == true
+end
+
+local function gridGeometry(w, list_h)
+    local pad, gap, top = U(21.27), U(15), U(19)
+    local cell_w = math.floor((w - 2 * pad - (GRID_COLUMNS - 1) * gap) / GRID_COLUMNS)
+    local rows = math.max(1, math.floor((list_h - top + gap) / (math.floor(cell_w * GRID_ASPECT) + gap) + 0.5))
+    return {
+        pad = pad,
+        gap = gap,
+        top = top,
+        rows = rows,
+        cell_w = cell_w,
+        cell_h = math.floor((list_h - top) / rows) - gap,
+    }
+end
+
+-- The header row shows for the parent-folder entry, and also in the home
+-- folder when lock_home_folder removes that entry. On short screens, omit
+-- only this optional HOME header if it would leave unusable space for items.
+local function showHeader(menu)
+    if hasUp(menu) then return true end
+    if not isHomePath(menu) then return false end
+
+    local top_height = (menu.title_bar and not menu.no_title) and menu.title_bar:getHeight() or 0
+    local available = menu.inner_dimen.h - top_height - pagerHeight()
+    local content_h = available - U(Rows.UP_ROW_HEIGHT) - Toolbar.heightFor(menu)
+    if Library.isGrid(menu) then
+        return gridGeometry(menu.inner_dimen.w, content_h).cell_h >= U(32)
+    end
+    local row_h = menu._ckui_tab == "history" and Rows.HISTORY_ROW_HEIGHT
+        or menu._ckui_tab == "pick" and Rows.PICK_ROW_HEIGHT or Rows.ROW_HEIGHT
+    local perpage = math.max(1, math.floor(content_h / U(row_h) + 0.5))
+    return math.floor(content_h / perpage) >= U(32)
 end
 
 local function getPageNumber(menu, item_number)
@@ -2435,13 +2465,13 @@ local function updateItems(menu, select_number, no_recalculate_dimen)
 
     menu._ckui_formats = sameBookFormats(menu)
     local skip = hasUp(menu) and 1 or 0
-    local header_h = skip == 1 and U(Rows.UP_ROW_HEIGHT) or 0
+    local header_h = showHeader(menu) and U(Rows.UP_ROW_HEIGHT) or 0
     local toolbar_h = Toolbar.heightFor(menu)
     local row_dimen = menu.item_dimen:copy()
     row_dimen.h = math.floor((menu.available_height - header_h - toolbar_h) / menu.perpage)
-    if skip == 1 then
+    if header_h > 0 then
         local up = UpRow:new{
-            entry = menu.item_table[1],
+            entry = skip == 1 and menu.item_table[1] or nil,
             menu = menu,
             dimen = Geom:new{ x = 0, y = 0, w = row_dimen.w, h = header_h },
             text_x = select(3, rowGeometry(row_dimen.h)),
@@ -2526,7 +2556,7 @@ end
 local function recalculateDimen(menu, no_recalculate_dimen)
     local top_height = (menu.title_bar and not menu.no_title) and menu.title_bar:getHeight() or 0
     local available = menu.inner_dimen.h - top_height - pagerHeight()
-    local list_h = available - (hasUp(menu) and U(Rows.UP_ROW_HEIGHT) or 0) - Toolbar.heightFor(menu)
+    local list_h = available - (showHeader(menu) and U(Rows.UP_ROW_HEIGHT) or 0) - Toolbar.heightFor(menu)
     local row_h = menu._ckui_tab == "history" and Rows.HISTORY_ROW_HEIGHT
         or menu._ckui_tab == "pick" and Rows.PICK_ROW_HEIGHT or Rows.ROW_HEIGHT
     local perpage = Library.isGrid(menu) and gridGeometry(menu.inner_dimen.w, list_h).rows * GRID_COLUMNS
