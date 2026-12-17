@@ -770,27 +770,6 @@ end
 -- reading position changes when the centre page is tapped. Without
 -- thumbnails there is no preview and the footer keeps its direct
 -- jump behaviour, with page == origin_page throughout.
-local function footerChapterTitle(footer, ui, page)
-    -- Cache the title per chapter range so paging inside one chapter
-    -- does not rescan the TOC on every step.
-    local cache = footer.title_cache
-    if cache and page >= cache.from and page < cache.to then
-        return cache.title
-    end
-    local from, to = 1, footer.total + 1
-    for _i, tick_page in ipairs(footer.tick_pages or {}) do
-        if tick_page <= page then
-            from = tick_page
-        elseif tick_page > page then
-            to = tick_page
-            break
-        end
-    end
-    local title = chapterTitle(ui, page)
-    footer.title_cache = { from = from, to = to, title = title }
-    return title
-end
-
 local function updateFooterPage(footer, ui, page)
     if footer.page == page and footer.chapter then return end
     local w = Screen:getWidth()
@@ -799,7 +778,12 @@ local function updateFooterPage(footer, ui, page)
     if footer.info then footer.info:free() end
     footer.page = page
     footer.chapter = TextWidget:new{
-        text = footerChapterTitle(footer, ui, page),
+        -- No title cache: the scrubber ticks honour ignored TOC
+        -- levels while the chapter title by default does not, so a
+        -- tick-bounded cache could keep a stale title across a
+        -- subchapter boundary. The TOC scan is cheap next to
+        -- rendering the preview thumbnail.
+        text = chapterTitle(ui, page),
         face = footer.chapter_face,
         max_width = max_width,
     }
@@ -852,14 +836,12 @@ local function readingFooter(ui)
     footer.track_x1 = w - pad
     footer.track_cy = footer.y + U(94)
     footer.ticks = {}
-    footer.tick_pages = {}
     if ui.toc and ui.toc.getTocTicksFlattened then
         local ok, ticks = pcall(function() return ui.toc:getTocTicksFlattened() end)
         if ok and type(ticks) == "table" and total > 0 then
             for _i, tick_page in ipairs(ticks) do
                 if tick_page > 1 and tick_page <= total then
                     table.insert(footer.ticks, tick_page / total)
-                    table.insert(footer.tick_pages, tick_page)
                 end
             end
         end
