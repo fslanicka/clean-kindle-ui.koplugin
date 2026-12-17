@@ -762,24 +762,48 @@ end
 -- chapter ticks and a position knob). Tapping the position line opens
 -- the skim-to dialog only when ckui_bottom_row_skimto is on
 -- (default off), holding the grid opens the book map.
-local function readingFooter(ui)
-    local w, h = Screen:getWidth(), Screen:getHeight()
-    local footer = { height = U(150), line = U.ceil(1) }
-    footer.y = h - footer.height
-    local page = ui:getCurrentPage()
-    local total = ui.document:getPageCount()
-    footer.page, footer.total = page, total
-    footer.chapter_face = U.face("cfont", 19)
-    footer.info_face = U.face("cfont", 15)
-    local pad = U(21.27)
-    local nav_w = U(56)
-    footer.pad, footer.nav_w = pad, nav_w
+--
+-- While Page Flip is available the footer describes the previewed
+-- page, not the reading position: footer.page is the displayed
+-- (preview) page and footer.origin_page is where reading actually
+-- is. The chevrons and the scrubber then move only the preview; the
+-- reading position changes when the centre page is tapped. Without
+-- thumbnails there is no preview and the footer keeps its direct
+-- jump behaviour, with page == origin_page throughout.
+local function footerChapterTitle(footer, ui, page)
+    -- Cache the title per chapter range so paging inside one chapter
+    -- does not rescan the TOC on every step.
+    local cache = footer.title_cache
+    if cache and page >= cache.from and page < cache.to then
+        return cache.title
+    end
+    local from, to = 1, footer.total + 1
+    for _i, tick_page in ipairs(footer.tick_pages or {}) do
+        if tick_page <= page then
+            from = tick_page
+        elseif tick_page > page then
+            to = tick_page
+            break
+        end
+    end
+    local title = chapterTitle(ui, page)
+    footer.title_cache = { from = from, to = to, title = title }
+    return title
+end
+
+local function updateFooterPage(footer, ui, page)
+    if footer.page == page and footer.chapter then return end
+    local w = Screen:getWidth()
+    local max_width = w - 2 * (footer.pad + footer.nav_w)
+    if footer.chapter then footer.chapter:free() end
+    if footer.info then footer.info:free() end
+    footer.page = page
     footer.chapter = TextWidget:new{
-        text = chapterTitle(ui, page),
+        text = footerChapterTitle(footer, ui, page),
         face = footer.chapter_face,
-        max_width = w - 2 * (pad + nav_w),
+        max_width = max_width,
     }
-    local status = T(_("Page %1 of %2"), page, total)
+    local status = T(_("Page %1 of %2"), page, footer.total)
     local per_page = ui.statistics and ui.statistics.avg_time
     local left = ui.toc and ui.toc:getChapterPagesLeft(page, true)
     if left and per_page and per_page == per_page and per_page > 0 then
@@ -787,16 +811,33 @@ local function readingFooter(ui)
         local hhmm = string.format("%02d:%02d", math.floor(minutes / 60), minutes % 60)
         status = status .. "  |  " .. T(_("%1 left in chapter"), hhmm)
     end
-    status = status .. "  |  " .. math.floor(page / total * 100) .. "%"
+    if footer.total > 0 then
+        status = status .. "  |  " .. math.floor(page / footer.total * 100) .. "%"
+    end
     footer.info = TextWidget:new{
         text = status,
         face = footer.info_face,
-        max_width = w - 2 * (pad + nav_w),
+        max_width = max_width,
     }
-    footer.prev_rect = Geom:new{ x = 0, y = footer.y, w = pad + nav_w, h = U(88) }
-    footer.next_rect = Geom:new{ x = w - pad - nav_w, y = footer.y, w = pad + nav_w, h = U(88) }
+    footer.percent = footer.total > 0 and page / footer.total or 0
+end
+
+local function readingFooter(ui)
+    local w, h = Screen:getWidth(), Screen:getHeight()
+    local footer = { height = U(118), line = U.ceil(1) }
+    footer.y = h - footer.height
+    local page = ui:getCurrentPage()
+    local total = ui.document:getPageCount()
+    footer.origin_page, footer.total = page, total
+    footer.chapter_face = U.face("cfont", 19)
+    footer.info_face = U.face("cfont", 15)
+    local pad = U(21.27)
+    local nav_w = U(56)
+    footer.pad, footer.nav_w = pad, nav_w
+    footer.prev_rect = Geom:new{ x = 0, y = footer.y, w = pad + nav_w, h = U(76) }
+    footer.next_rect = Geom:new{ x = w - pad - nav_w, y = footer.y, w = pad + nav_w, h = U(76) }
     footer.info_rect = Geom:new{
-        x = pad + nav_w, y = footer.y + U(48), w = w - 2 * (pad + nav_w), h = U(40),
+        x = pad + nav_w, y = footer.y + U(40), w = w - 2 * (pad + nav_w), h = U(34),
     }
     local icon = U(22)
     footer.grid_icon = ImageWidget:new{
@@ -806,22 +847,24 @@ local function readingFooter(ui)
         height = icon,
         alpha = true,
     }
-    footer.grid_rect = Geom:new{ x = 0, y = footer.y + U(92), w = pad + U(44), h = U(56) }
+    footer.grid_rect = Geom:new{ x = 0, y = footer.y + U(76), w = pad + U(44), h = U(42) }
     footer.track_x0 = pad + U(52)
     footer.track_x1 = w - pad
-    footer.track_cy = footer.y + U(122)
-    footer.percent = total > 0 and page / total or 0
+    footer.track_cy = footer.y + U(94)
     footer.ticks = {}
+    footer.tick_pages = {}
     if ui.toc and ui.toc.getTocTicksFlattened then
         local ok, ticks = pcall(function() return ui.toc:getTocTicksFlattened() end)
         if ok and type(ticks) == "table" and total > 0 then
             for _i, tick_page in ipairs(ticks) do
                 if tick_page > 1 and tick_page <= total then
                     table.insert(footer.ticks, tick_page / total)
+                    table.insert(footer.tick_pages, tick_page)
                 end
             end
         end
     end
+    updateFooterPage(footer, ui, page)
     return footer
 end
 
@@ -838,11 +881,11 @@ local function paintFooter(bb, footer, w)
             bb:paintRect(cx + dx, cy + i, thick, thick, black)
         end
     end
-    chevron(footer.pad + math.floor(footer.nav_w / 2), footer.y + U(44), -1)
-    chevron(w - footer.pad - math.floor(footer.nav_w / 2), footer.y + U(44), 1)
+    chevron(footer.pad + math.floor(footer.nav_w / 2), footer.y + U(38), -1)
+    chevron(w - footer.pad - math.floor(footer.nav_w / 2), footer.y + U(38), 1)
     local chapter, info = footer.chapter, footer.info
-    chapter:paintTo(bb, math.floor((w - chapter:getSize().w) / 2), footer.y + capTop(chapter, footer.chapter_face, U(28)))
-    info:paintTo(bb, math.floor((w - info:getSize().w) / 2), footer.y + capTop(info, footer.info_face, U(66)))
+    chapter:paintTo(bb, math.floor((w - chapter:getSize().w) / 2), footer.y + capTop(chapter, footer.chapter_face, U(22)))
+    info:paintTo(bb, math.floor((w - info:getSize().w) / 2), footer.y + capTop(info, footer.info_face, U(54)))
     -- Scrubber row: grid icon, ticks, track, knob.
     local grid = footer.grid_icon
     local grid_size = grid:getSize()
@@ -863,6 +906,15 @@ local function paintFooter(bb, footer, w)
         bb:paintRoundedRect(x0, cy - math.floor(thick / 2), knob_x - x0, thick, black, math.floor(thick / 2))
     end
     local d = U(21)
+    if footer.origin_page and footer.page ~= footer.origin_page and footer.total > 0 then
+        -- Hollow marker where reading actually is, while the filled
+        -- knob follows the preview.
+        local origin_x = x0 + math.floor(footer.origin_page / footer.total * travel)
+        local border = math.max(1, U.ceil(1.5))
+        bb:paintRoundedRect(origin_x - math.floor(d / 2), cy - math.floor(d / 2), d, d, black, math.floor(d / 2))
+        bb:paintRoundedRect(origin_x - math.floor(d / 2) + border, cy - math.floor(d / 2) + border,
+            d - 2 * border, d - 2 * border, Blitbuffer.COLOR_WHITE, math.floor(d / 2) - border)
+    end
     bb:paintRoundedRect(knob_x - math.floor(d / 2), cy - math.floor(d / 2), d, d, black, math.floor(d / 2))
     if footer.drag_frac then
         local drag_x = x0 + math.floor(footer.drag_frac * travel)
@@ -1710,10 +1762,15 @@ function Panel:onPanPanel(_ev, ges)
         return true
     end
     local footer = self.footer
-    if footer and not self.footer_hidden and ges.pos.y >= footer.y + U(104)
+    if footer and not self.footer_hidden and ges.pos.y >= footer.y + U(76)
             and ges.pos.x >= footer.track_x0 - U(20) then
         footer.drag_frac = self:footerFracAt(ges.pos)
-        UIManager:setDirty(self, "ui", self:footerRegion())
+        if self.page_flip then
+            -- Show the scrub target in the preview while dragging.
+            self:previewPage(self:footerPageAt(footer.drag_frac))
+        else
+            UIManager:setDirty(self, "ui", self:footerRegion())
+        end
         return true
     end
     local slider = self:sliderAt(ges.start_pos or ges.pos)
@@ -1893,20 +1950,74 @@ end
 
 function Panel:rebuildFooter()
     if not (self.footer and self.ui and self.ui.document) then return end
+    local old = self.footer
     self.footer = readingFooter(self.ui)
-    if self.page_flip then self.page_flip:setPage(self.footer.page, self.footer.total) end
+    if old.chapter then old.chapter:free() end
+    if old.info then old.info:free() end
+    if old.grid_icon then old.grid_icon:free() end
+    if self.page_flip then
+        self.page_flip:setOrigin(self.footer.origin_page)
+        self.page_flip:setPage(self.footer.page, self.footer.total)
+    end
     UIManager:setDirty(self, "ui", self:footerRegion())
+end
+
+-- Move the Page Flip preview (and the footer describing it) without
+-- touching the reading position.
+function Panel:previewPage(page)
+    local footer = self.footer
+    if not footer or not footer.total or footer.total < 1 then return end
+    page = math.max(1, math.min(footer.total, page))
+    if self.page_flip then
+        self.page_flip:setPage(page, footer.total)
+    end
+    updateFooterPage(footer, self.ui, page)
+    if not self.footer_hidden then
+        -- One repaint for preview + footer together.
+        UIManager:setDirty(self, "ui", Geom:new{
+            x = 0, y = self.panel_h, w = self.dimen.w, h = self.dimen.h - self.panel_h,
+        })
+    end
+end
+
+function Panel:footerPageAt(frac)
+    local footer = self.footer
+    local page = math.floor(frac * footer.total + 0.5)
+    return math.max(1, math.min(footer.total, page))
 end
 
 function Panel:footerSeek(frac)
     local footer = self.footer
     if not footer or not footer.total or footer.total < 1 then return end
-    local page = math.floor(frac * footer.total + 0.5)
-    page = math.max(1, math.min(footer.total, page))
+    local page = self:footerPageAt(frac)
+    if self.page_flip then
+        self:previewPage(page)
+        return
+    end
     if self.ui.link then
         self.ui.link:addCurrentLocationToStack()
     end
     self.ui:handleEvent(Event:new("GotoPage", page))
+    self:rebuildFooter()
+end
+
+function Panel:footerChapter(direction)
+    if self.page_flip then
+        local toc = self.ui.toc
+        if not toc then return end
+        local preview = self.footer.page
+        local target
+        if direction < 0 then
+            target = toc:getPreviousChapter(preview)
+        else
+            target = toc:getNextChapter(preview)
+        end
+        if target then
+            self:previewPage(target)
+        end
+        return
+    end
+    self.ui:handleEvent(Event:new(direction < 0 and "GotoPrevChapter" or "GotoNextChapter"))
     self:rebuildFooter()
 end
 
@@ -1922,11 +2033,9 @@ function Panel:onTapPanel(_ev, ges)
     if self.footer and not self.footer_hidden and pos.y >= self.footer.y then
         local footer = self.footer
         if footer.prev_rect:contains(pos) then
-            self.ui:handleEvent(Event:new("GotoPrevChapter"))
-            self:rebuildFooter()
+            self:footerChapter(-1)
         elseif footer.next_rect:contains(pos) then
-            self.ui:handleEvent(Event:new("GotoNextChapter"))
-            self:rebuildFooter()
+            self:footerChapter(1)
         elseif footer.grid_rect:contains(pos) then
             UIManager:close(self)
             self.ui:handleEvent(Event:new("ShowPageBrowser"))

@@ -40,31 +40,38 @@ function PageFlip.new(panel)
     end
     local y = panel.panel_h + pad
     local forward = (not not panel.ui.view.inverse_reading_order) == BD.mirroredUILayout() and 1 or -1
-    local function backLabel(text)
-        return TextWidget:new{
-            text = text,
-            face = U.face("cfont", 18),
-            bold = true,
-            fgcolor = Blitbuffer.COLOR_WHITE,
-            max_width = math.min(center_w, w) - 2 * U(8),
-        }
-    end
-    local origin_label = backLabel(T(_("Back to %1"), footer.page))
-    if origin_label:isTruncated() or origin_label:getSize().w > U(150) then
-        -- Absurd page numbers would truncate to a useless partial number;
-        -- a plain label stays readable and keeps the button a sane width.
-        origin_label:free()
-        origin_label = backLabel(_("Back to reading"))
-    end
-    return setmetatable({
-        panel = panel, thumb = thumb, forward = forward,
-        origin_page = footer.page, origin_label = origin_label,
+    local flip = setmetatable({
+        panel = panel, thumb = thumb, forward = forward, center_w = center_w,
         region = rect(0, panel.panel_h, w, h),
         center = rect(gutter + gap, y, center_w, area_h),
         left = rect(0, y, gutter, area_h),
         right = rect(w - gutter, y, gutter, area_h),
         border = border,
     }, PageFlip)
+    flip:setOrigin(footer.origin_page or footer.page)
+    return flip
+end
+
+function PageFlip:setOrigin(page)
+    self.origin_page = page
+    local function backLabel(text)
+        return TextWidget:new{
+            text = text,
+            face = U.face("cfont", 18),
+            bold = true,
+            fgcolor = Blitbuffer.COLOR_WHITE,
+            max_width = math.min(self.center_w, self.panel.dimen.w) - 2 * U(8),
+        }
+    end
+    local label = backLabel(T(_("Back to %1"), page))
+    if label:isTruncated() or label:getSize().w > U(150) then
+        -- Absurd page numbers would truncate to a useless partial number;
+        -- a plain label stays readable and keeps the button a sane width.
+        label:free()
+        label = backLabel(_("Back to reading"))
+    end
+    if self.origin_label then self.origin_label:free() end
+    self.origin_label = label
 end
 
 function PageFlip:cancel()
@@ -157,18 +164,19 @@ end
 
 function PageFlip:step(direction)
     local page = self.page + direction * self.forward
-    if page >= 1 and page <= self.total then self:setPage(page, self.total) end
+    if page >= 1 and page <= self.total then
+        -- Through the panel, so the footer follows the preview.
+        self.panel:previewPage(page)
+    end
 end
 
 function PageFlip:tap(pos)
     for _, side in ipairs({ "center", "left", "right" }) do
         local card = self.cards[side]
         if card and card.back and self.page ~= self.origin_page and card.back:contains(pos) then
-            local ui = self.panel.ui
-            UIManager:close(self.panel)
-            if ui:getCurrentPage() ~= self.origin_page then
-                ui:handleEvent(Event:new("GotoPage", self.origin_page))
-            end
+            -- Reading never moved while previewing, so just return
+            -- the preview to the origin and keep the panel open.
+            self.panel:previewPage(self.origin_page)
             return true
         end
         if card and card.frame:contains(pos) then
