@@ -70,18 +70,20 @@ the `0.x` range:
 - While the version is `0.x`, a breaking change also increases `MINOR`
   and is called out in the release notes.
 
-Releases are made by the maintainer with one click, no computer needed:
-**Actions → Release → Run workflow**, choose `patch` or `minor` (or an
-exact version), and run it. The workflow bumps the version in
-`_meta.lua` and `ckui/settings.lua`, commits it as
-`chore(release): bump version to X.Y.Z`, tags it, packages
-`clean-kindle-ui.koplugin-vX.Y.Z.zip` with a SHA-256 checksum, and
-publishes the GitHub release with generated notes. Only users with
-write access can run it; that click is the maintainer's decision that
-the changes merged since the last release are ready. Pushing a
-`vX.Y.Z` tag manually also works if the version in the code already
-matches. Please do not bump the version in a feature or fix pull
-request unless asked.
+Maintainers can publish from **Actions → Release → Run workflow** on
+`main`. Choose `patch` or `minor`, or enter an exact `X.Y.Z` version
+newer than the current one. The workflow updates `_meta.lua` and
+`ckui/settings.lua`, syntax-checks the Lua files, and builds
+`clean-kindle-ui.koplugin-vX.Y.Z.zip` with a SHA-256 checksum. It then
+pushes the version commit and tag together, uploads both files to a
+draft, and publishes it with generated release notes.
+
+Pushing a `vX.Y.Z` tag also publishes that revision if it is on `main`
+and both version files match. If publication fails after the tag was
+pushed, rerun the failed workflow or dispatch with that exact version.
+The workflow resumes the tag's draft without another bump and leaves
+published releases unchanged. Please do not bump the version in a
+feature or fix pull request unless asked.
 
 ## Code guidelines
 
