@@ -70,9 +70,18 @@ the `0.x` range:
 - While the version is `0.x`, a breaking change also increases `MINOR`
   and is called out in the release notes.
 
-Version bumps and release tags are made by the maintainer, typically as
-their own commit (`chore(release): bump version to X.Y.Z`). Please do
-not bump the version in a feature or fix pull request unless asked.
+Releases are made by the maintainer with one click, no computer needed:
+**Actions → Release → Run workflow**, choose `patch` or `minor` (or an
+exact version), and run it. The workflow bumps the version in
+`_meta.lua` and `ckui/settings.lua`, commits it as
+`chore(release): bump version to X.Y.Z`, tags it, packages
+`clean-kindle-ui.koplugin-vX.Y.Z.zip` with a SHA-256 checksum, and
+publishes the GitHub release with generated notes. Only users with
+write access can run it; that click is the maintainer's decision that
+the changes merged since the last release are ready. Pushing a
+`vX.Y.Z` tag manually also works if the version in the code already
+matches. Please do not bump the version in a feature or fix pull
+request unless asked.
 
 ## Code guidelines
 
