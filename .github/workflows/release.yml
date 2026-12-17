@@ -1,0 +1,188 @@
+name: Release
+
+# One-click release from the GitHub mobile app / web:
+# Actions -> Release -> Run workflow -> choose patch/minor -> Run.
+# Run on main to bump the version, or supply an existing version to
+# resume publishing it. Pushing a version tag publishes that revision.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump"
+        type: choice
+        options:
+          - patch
+          - minor
+        default: patch
+      version:
+        description: "Exact version to create or resume (optional), e.g. 0.7.0"
+        type: string
+        required: false
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the triggering revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Prepare and verify the release version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+
+          number = r"(?:0|[1-9][0-9]*)"
+          version_files = {
+              "_meta.lua": r'^([ \t]*version = ")([^"\n]+)(",)$',
+              "ckui/settings.lua": r'^([ \t]*return ")([0-9.]+)("$)',
+          }
+
+          def version_tuple(value):
+              if not re.fullmatch(rf"{number}\.{number}\.{number}", value):
+                  raise SystemExit(f"Invalid release version: {value!r} (expected X.Y.Z with no leading zeroes)")
+              return tuple(map(int, value.split(".")))
+
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+
+          def version_entries():
+              entries = []
+              for name, pattern in version_files.items():
+                  path = Path(name)
+                  text = path.read_text(encoding="utf-8")
+                  matches = list(re.finditer(pattern, text, re.MULTILINE))
+                  if len(matches) != 1:
+                      raise SystemExit(f"Expected exactly one version entry in {name}")
+                  entries.append((path, text, matches[0]))
+              return entries
+
+          def check_versions(entries, expected):
+              for path, _, entry in entries:
+                  if entry[2] != expected:
+                      raise SystemExit(f"{path} has version {entry[2]!r}; expected {expected}")
+
+          event = os.environ["GITHUB_EVENT_NAME"]
+          ref = os.environ["GITHUB_REF"]
+          if event == "push":
+              version = ref.removeprefix("refs/tags/v")
+          else:
+              if ref != "refs/heads/main":
+                  raise SystemExit("Run Release from the main branch.")
+              entries = version_entries()
+              current = entries[0][2][2]
+              current_tuple = version_tuple(current)
+              requested = os.environ["INPUT_VERSION"]
+              if requested:
+                  version = requested.removeprefix("v")
+              else:
+                  major, minor, patch = current_tuple
+                  bump = os.environ["BUMP"]
+                  if bump == "minor":
+                      version = f"{major}.{minor + 1}.0"
+                  elif bump == "patch":
+                      version = f"{major}.{minor}.{patch + 1}"
+                  else:
+                      raise SystemExit(f"Invalid bump: {bump!r}")
+
+          target = version_tuple(version)
+          tag = f"refs/tags/v{version}"
+          existing = subprocess.run(["git", "show-ref", "--verify", "--quiet", tag], check=False).returncode == 0
+          if event == "push" and not existing:
+              raise SystemExit(f"Triggering tag {tag} was not fetched")
+          if existing:
+              tagged_commit = git("rev-parse", "--verify", f"{tag}^{{commit}}")
+              if event == "push" and tagged_commit != git("rev-parse", "HEAD"):
+                  raise SystemExit("The tag no longer points at the triggering revision")
+              if subprocess.run(["git", "merge-base", "--is-ancestor", tagged_commit, "origin/main"], check=False).returncode != 0:
+                  raise SystemExit(f"{tag} is not on main")
+              git("checkout", "--detach", tagged_commit)
+              check_versions(version_entries(), version)
+          else:
+              if target <= current_tuple:
+                  raise SystemExit(f"New release {version} must be newer than {current}")
+              check_versions(entries, current)
+              for path, text, entry in entries:
+                  path.write_text(text[:entry.start(2)] + version + text[entry.end(2):], encoding="utf-8")
+              check_versions(version_entries(), version)
+
+          print(f"{'Publishing tag' if existing else 'Preparing new version'} v{version}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"version={version}", file=output)
+              print(f"new_version={str(not existing).lower()}", file=output)
+          PY
+
+      - name: Check Lua syntax
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq luajit
+          find . -name '*.lua' -not -path './.git/*' -print0 |
+            xargs -0 -n 1 luajit -bl >/dev/null
+
+      - name: Package plugin zip
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist/clean-kindle-ui.koplugin
+          cp -R LICENSE README.md THIRD-PARTY-NOTICES.md _meta.lua main.lua ckui data fonts icons \
+            dist/clean-kindle-ui.koplugin/
+          cd dist
+          archive="clean-kindle-ui.koplugin-v$VERSION.zip"
+          zip -qr "$archive" clean-kindle-ui.koplugin
+          unzip -tq "$archive"
+          sha256sum "$archive" > "$archive.sha256"
+
+      - name: Push the version commit and tag together
+        if: steps.version.outputs.new_version == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add _meta.lua ckui/settings.lua
+          git commit -m "chore(release): bump version to $VERSION"
+          git tag "v$VERSION"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          archive="dist/clean-kindle-ui.koplugin-$tag.zip"
+          state=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$tag\") | .draft")
+          case "$state" in
+            false) echo "$tag is already published"; exit 0 ;;
+            "") gh release create "$tag" --verify-tag --draft --title "Clean Kindle UI $tag" --generate-notes ;;
+            true) echo "Resuming draft for $tag" ;;
+            *) echo "Unexpected release state for $tag: $state" >&2; exit 1 ;;
+          esac
+          gh release upload "$tag" "$archive" "$archive.sha256" --clobber
+          gh release edit "$tag" --verify-tag --draft=false
