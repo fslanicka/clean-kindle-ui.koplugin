@@ -756,6 +756,66 @@ local function chapterTitle(ui, page)
     return title
 end
 
+local function upperBound(values, page)
+    local low, high = 1, #values + 1
+    while low < high do
+        local mid = math.floor((low + high) / 2)
+        if values[mid] <= page then low = mid + 1 else high = mid end
+    end
+    return low
+end
+
+local function updateFooter(ui, footer, page)
+    if footer.page == page and footer.info then return end
+    local document = ui.document
+    local cache = footer.chapter_cache
+    if not cache or page < cache.first or page > cache.last then
+        local index = upperBound(footer.boundaries, page)
+        local first = footer.boundaries[index - 1] or 1
+        local last = (footer.boundaries[index] or footer.total + 1) - 1
+        cache = { first = first, last = last, title = chapterTitle(ui, page) }
+        footer.chapter_cache = cache
+        if footer.chapter then footer.chapter:free() end
+        footer.chapter = TextWidget:new{
+            text = cache.title, face = footer.chapter_face, max_width = footer.text_width,
+        }
+    end
+    local tick_index = upperBound(footer.chapter_ticks, page)
+    local next_chapter = footer.chapter_ticks[tick_index]
+    local left
+    if next_chapter then
+        left = next_chapter - page - 1
+        if document.hasHiddenFlows and document:hasHiddenFlows() then
+            local flows = footer.flow_cache[next_chapter]
+            if not flows then
+                local start = footer.chapter_ticks[tick_index - 1] or 1
+                flows = { counts = {} }
+                local count = 0
+                for p = next_chapter - 1, start, -1 do
+                    if document:getPageFlow(p) ~= 0 then count = count + 1 end
+                    flows.counts[p] = count
+                end
+                footer.flow_cache[next_chapter] = flows
+            end
+            if document:getPageFlow(page) == 0 then
+                left = left - (flows.counts[page] or 0)
+            end
+        end
+    end
+    footer.page = page
+    footer.percent = footer.total > 0 and page / footer.total or 0
+    local status = T(_("Page %1 of %2"), page, footer.total)
+    local per_page = ui.statistics and ui.statistics.avg_time
+    if left and per_page and per_page == per_page and per_page > 0 then
+        local minutes = math.max(1, math.floor(left * per_page / 60 + 0.5))
+        local hhmm = string.format("%02d:%02d", math.floor(minutes / 60), minutes % 60)
+        status = status .. "  |  " .. T(_("%1 left in chapter"), hhmm)
+    end
+    status = status .. "  |  " .. math.floor(footer.percent * 100) .. "%"
+    if footer.info then footer.info:free() end
+    footer.info = TextWidget:new{ text = status, face = footer.info_face, max_width = footer.text_width }
+end
+
 -- Bottom band in the reader panel, modelled on CleanUI's toolbar
 -- footer: chapter row (prev/next chapter around the chapter title and
 -- position line), then a scrubber row (page-browser grid + track with
@@ -764,39 +824,20 @@ end
 -- (default off), holding the grid opens the book map.
 local function readingFooter(ui)
     local w, h = Screen:getWidth(), Screen:getHeight()
-    local footer = { height = U(150), line = U.ceil(1) }
+    local footer = { height = U(118), line = U.ceil(1) }
     footer.y = h - footer.height
     local page = ui:getCurrentPage()
     local total = ui.document:getPageCount()
-    footer.page, footer.total = page, total
+    footer.total = total
     footer.chapter_face = U.face("cfont", 19)
     footer.info_face = U.face("cfont", 15)
     local pad = U(21.27)
     local nav_w = U(56)
-    footer.pad, footer.nav_w = pad, nav_w
-    footer.chapter = TextWidget:new{
-        text = chapterTitle(ui, page),
-        face = footer.chapter_face,
-        max_width = w - 2 * (pad + nav_w),
-    }
-    local status = T(_("Page %1 of %2"), page, total)
-    local per_page = ui.statistics and ui.statistics.avg_time
-    local left = ui.toc and ui.toc:getChapterPagesLeft(page, true)
-    if left and per_page and per_page == per_page and per_page > 0 then
-        local minutes = math.max(1, math.floor(left * per_page / 60 + 0.5))
-        local hhmm = string.format("%02d:%02d", math.floor(minutes / 60), minutes % 60)
-        status = status .. "  |  " .. T(_("%1 left in chapter"), hhmm)
-    end
-    status = status .. "  |  " .. math.floor(page / total * 100) .. "%"
-    footer.info = TextWidget:new{
-        text = status,
-        face = footer.info_face,
-        max_width = w - 2 * (pad + nav_w),
-    }
-    footer.prev_rect = Geom:new{ x = 0, y = footer.y, w = pad + nav_w, h = U(88) }
-    footer.next_rect = Geom:new{ x = w - pad - nav_w, y = footer.y, w = pad + nav_w, h = U(88) }
+    footer.pad, footer.nav_w, footer.text_width = pad, nav_w, w - 2 * (pad + nav_w)
+    footer.prev_rect = Geom:new{ x = 0, y = footer.y, w = pad + nav_w, h = U(68) }
+    footer.next_rect = Geom:new{ x = w - pad - nav_w, y = footer.y, w = pad + nav_w, h = U(68) }
     footer.info_rect = Geom:new{
-        x = pad + nav_w, y = footer.y + U(48), w = w - 2 * (pad + nav_w), h = U(40),
+        x = pad + nav_w, y = footer.y + U(34), w = w - 2 * (pad + nav_w), h = U(34),
     }
     local icon = U(22)
     footer.grid_icon = ImageWidget:new{
@@ -806,12 +847,12 @@ local function readingFooter(ui)
         height = icon,
         alpha = true,
     }
-    footer.grid_rect = Geom:new{ x = 0, y = footer.y + U(92), w = pad + U(44), h = U(56) }
+    footer.grid_rect = Geom:new{ x = 0, y = footer.y + U(68), w = pad + U(44), h = U(50) }
     footer.track_x0 = pad + U(52)
     footer.track_x1 = w - pad
-    footer.track_cy = footer.y + U(122)
-    footer.percent = total > 0 and page / total or 0
+    footer.track_cy = footer.y + U(95)
     footer.ticks = {}
+    footer.boundaries, footer.chapter_ticks, footer.flow_cache = {}, {}, {}
     if ui.toc and ui.toc.getTocTicksFlattened then
         local ok, ticks = pcall(function() return ui.toc:getTocTicksFlattened() end)
         if ok and type(ticks) == "table" and total > 0 then
@@ -821,7 +862,17 @@ local function readingFooter(ui)
                 end
             end
         end
+        local nav_ok, nav_ticks = pcall(function() return ui.toc:getTocTicksFlattened(true) end)
+        if nav_ok and type(nav_ticks) == "table" then footer.chapter_ticks = nav_ticks end
     end
+    for _i, entry in ipairs(ui.toc and ui.toc.toc or {}) do
+        if type(entry.page) == "number" then
+            table.insert(footer.boundaries, entry.page)
+            table.insert(footer.boundaries, entry.page + 1)
+        end
+    end
+    table.sort(footer.boundaries)
+    updateFooter(ui, footer, page)
     return footer
 end
 
@@ -838,11 +889,11 @@ local function paintFooter(bb, footer, w)
             bb:paintRect(cx + dx, cy + i, thick, thick, black)
         end
     end
-    chevron(footer.pad + math.floor(footer.nav_w / 2), footer.y + U(44), -1)
-    chevron(w - footer.pad - math.floor(footer.nav_w / 2), footer.y + U(44), 1)
+    chevron(footer.pad + math.floor(footer.nav_w / 2), footer.y + U(34), -1)
+    chevron(w - footer.pad - math.floor(footer.nav_w / 2), footer.y + U(34), 1)
     local chapter, info = footer.chapter, footer.info
-    chapter:paintTo(bb, math.floor((w - chapter:getSize().w) / 2), footer.y + capTop(chapter, footer.chapter_face, U(28)))
-    info:paintTo(bb, math.floor((w - info:getSize().w) / 2), footer.y + capTop(info, footer.info_face, U(66)))
+    chapter:paintTo(bb, math.floor((w - chapter:getSize().w) / 2), footer.y + capTop(chapter, footer.chapter_face, U(20)))
+    info:paintTo(bb, math.floor((w - info:getSize().w) / 2), footer.y + capTop(info, footer.info_face, U(50)))
     -- Scrubber row: grid icon, ticks, track, knob.
     local grid = footer.grid_icon
     local grid_size = grid:getSize()
@@ -861,6 +912,10 @@ local function paintFooter(bb, footer, w)
     local knob_x = x0 + math.floor(footer.percent * travel)
     if knob_x > x0 then
         bb:paintRoundedRect(x0, cy - math.floor(thick / 2), knob_x - x0, thick, black, math.floor(thick / 2))
+    end
+    if footer.origin_percent then
+        local origin_x = x0 + math.floor(footer.origin_percent * travel)
+        bb:paintRect(origin_x - U(2), cy - U(9), U(4), U(18), black)
     end
     local d = U(21)
     bb:paintRoundedRect(knob_x - math.floor(d / 2), cy - math.floor(d / 2), d, d, black, math.floor(d / 2))
@@ -1567,6 +1622,9 @@ function Panel:init()
         if self.ui and self.ui.document then
             self.footer = readingFooter(self.ui)
             self.page_flip = PageFlip.new(self)
+            if self.page_flip then
+                self.footer.origin_percent = self.footer.percent
+            end
         end
     end
     self.ges_events = {
@@ -1710,10 +1768,17 @@ function Panel:onPanPanel(_ev, ges)
         return true
     end
     local footer = self.footer
-    if footer and not self.footer_hidden and ges.pos.y >= footer.y + U(104)
-            and ges.pos.x >= footer.track_x0 - U(20) then
-        footer.drag_frac = self:footerFracAt(ges.pos)
-        UIManager:setDirty(self, "ui", self:footerRegion())
+    if footer and not self.footer_hidden and
+            (self.footer_dragging or (start.y >= footer.y + U(68)
+            and start.x >= footer.track_x0 - U(20))) then
+        self.footer_dragging = true
+        local frac = self:footerFracAt(ges.pos)
+        if self.page_flip then
+            self:footerSeek(frac, true)
+        else
+            footer.drag_frac = frac
+            UIManager:setDirty(self, "ui", self:footerRegion())
+        end
         return true
     end
     local slider = self:sliderAt(ges.start_pos or ges.pos)
@@ -1725,8 +1790,9 @@ end
 
 function Panel:onPanReleasePanel(_ev, ges)
     local footer = self.footer
-    if footer and footer.drag_frac then
-        local frac = footer.drag_frac
+    if footer and self.footer_dragging then
+        local frac = self.page_flip and self:footerFracAt(ges.pos) or footer.drag_frac
+        self.footer_dragging = nil
         footer.drag_frac = nil
         self:footerSeek(frac)
     elseif self.page_flip_pan then
@@ -1893,16 +1959,26 @@ end
 
 function Panel:rebuildFooter()
     if not (self.footer and self.ui and self.ui.document) then return end
+    self.footer.chapter:free()
+    self.footer.info:free()
+    self.footer.grid_icon:free()
     self.footer = readingFooter(self.ui)
-    if self.page_flip then self.page_flip:setPage(self.footer.page, self.footer.total) end
     UIManager:setDirty(self, "ui", self:footerRegion())
 end
 
-function Panel:footerSeek(frac)
+function Panel:updatePreviewFooter(page)
+    updateFooter(self.ui, self.footer, page)
+end
+
+function Panel:footerSeek(frac, defer)
     local footer = self.footer
     if not footer or not footer.total or footer.total < 1 then return end
     local page = math.floor(frac * footer.total + 0.5)
     page = math.max(1, math.min(footer.total, page))
+    if self.page_flip then
+        self.page_flip:setPage(page, footer.total, defer)
+        return
+    end
     if self.ui.link then
         self.ui.link:addCurrentLocationToStack()
     end
@@ -1922,15 +1998,25 @@ function Panel:onTapPanel(_ev, ges)
     if self.footer and not self.footer_hidden and pos.y >= self.footer.y then
         local footer = self.footer
         if footer.prev_rect:contains(pos) then
-            self.ui:handleEvent(Event:new("GotoPrevChapter"))
-            self:rebuildFooter()
+            if self.page_flip then
+                local page = self.ui.toc and self.ui.toc:getPreviousChapter(self.page_flip.page)
+                if page then self.page_flip:setPage(page, footer.total) end
+            else
+                self.ui:handleEvent(Event:new("GotoPrevChapter"))
+                self:rebuildFooter()
+            end
         elseif footer.next_rect:contains(pos) then
-            self.ui:handleEvent(Event:new("GotoNextChapter"))
-            self:rebuildFooter()
+            if self.page_flip then
+                local page = self.ui.toc and self.ui.toc:getNextChapter(self.page_flip.page)
+                if page then self.page_flip:setPage(page, footer.total) end
+            else
+                self.ui:handleEvent(Event:new("GotoNextChapter"))
+                self:rebuildFooter()
+            end
         elseif footer.grid_rect:contains(pos) then
             UIManager:close(self)
             self.ui:handleEvent(Event:new("ShowPageBrowser"))
-        elseif math.abs(pos.y - footer.track_cy) <= U(36) and pos.x >= footer.track_x0 - U(20) then
+        elseif pos.y >= footer.y + U(68) and pos.x >= footer.track_x0 - U(20) then
             self:footerSeek(self:footerFracAt(pos))
         elseif footer.info_rect:contains(pos)
                 and G_reader_settings:isTrue("ckui_bottom_row_skimto") then
@@ -2042,6 +2128,11 @@ end
 
 function Panel:onCloseWidget()
     if self.page_flip then self.page_flip:close() end
+    if self.footer then
+        self.footer.chapter:free()
+        self.footer.info:free()
+        self.footer.grid_icon:free()
+    end
     if self.follow_auto then
         UIManager:unschedule(self.follow_auto)
     end

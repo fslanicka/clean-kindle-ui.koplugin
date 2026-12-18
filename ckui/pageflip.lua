@@ -68,6 +68,10 @@ function PageFlip.new(panel)
 end
 
 function PageFlip:cancel()
+    if self.pending then
+        UIManager:unschedule(self.pending)
+        self.pending = nil
+    end
     if self.batch then
         self.thumb:cancelPageThumbnailRequests(self.batch)
         self.batch = nil
@@ -127,10 +131,9 @@ function PageFlip:clearCards()
     self.cards = {}
 end
 
-function PageFlip:setPage(page, total)
-    if page == self.page and total == self.total then return end
-    self:cancel()
-    self.page, self.total = page, total
+function PageFlip:requestPages()
+    self.pending = nil
+    local page, total = self.page, self.total
     self:clearCards()
     local batch = {}
     self.batch = batch
@@ -143,16 +146,40 @@ function PageFlip:setPage(page, total)
             self.center.h - 2 * self.border, batch, function(tile, id, async)
                 if id ~= self.batch or not (tile and tile.bb) then return end
                 self:locate(card, tile.bb)
-                -- The back button sits outside the centre box, over the
-                -- next-page strip, and its vertical position can move when
-                -- the centre thumbnail arrives, so refresh the whole area.
+                -- The back button may move when the centre thumbnail arrives.
                 if async then UIManager:setDirty(self.panel, "ui", side == "center" and self.region or box) end
             end)
     end
     request("center", page, self.center)
     request("left", page - self.forward, self.left)
     request("right", page + self.forward, self.right)
-    UIManager:setDirty(self.panel, "ui", self.region)
+end
+
+function PageFlip:setPage(page, total, defer)
+    if page == self.page and total == self.total then
+        if not defer and self.pending then
+            self:cancel()
+            self:requestPages()
+            UIManager:setDirty(self.panel, "ui", self.region)
+        end
+        return
+    end
+    self:cancel()
+    self.page, self.total = page, total
+    self:clearCards()
+    self.panel:updatePreviewFooter(page)
+    if defer then
+        self.pending = function()
+            self:requestPages()
+            UIManager:setDirty(self.panel, "ui", self.region)
+        end
+        UIManager:scheduleIn(0.15, self.pending)
+    else
+        self:requestPages()
+    end
+    local r = self.region
+    local height = self.panel.footer_hidden and r.h or self.panel.dimen.h - r.y
+    UIManager:setDirty(self.panel, "ui", rect(r.x, r.y, r.w, height))
 end
 
 function PageFlip:step(direction)
@@ -164,11 +191,7 @@ function PageFlip:tap(pos)
     for _, side in ipairs({ "center", "left", "right" }) do
         local card = self.cards[side]
         if card and card.back and self.page ~= self.origin_page and card.back:contains(pos) then
-            local ui = self.panel.ui
-            UIManager:close(self.panel)
-            if ui:getCurrentPage() ~= self.origin_page then
-                ui:handleEvent(Event:new("GotoPage", self.origin_page))
-            end
+            self:setPage(self.origin_page, self.total)
             return true
         end
         if card and card.frame:contains(pos) then
