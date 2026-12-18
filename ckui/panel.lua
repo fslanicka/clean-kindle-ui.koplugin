@@ -756,52 +756,13 @@ local function chapterTitle(ui, page)
     return title
 end
 
-local function upperBound(values, page)
-    local low, high = 1, #values + 1
-    while low < high do
-        local mid = math.floor((low + high) / 2)
-        if values[mid] <= page then low = mid + 1 else high = mid end
-    end
-    return low
-end
-
 local function updateFooter(ui, footer, page)
     if footer.page == page and footer.info then return end
-    local document = ui.document
-    local cache = footer.chapter_cache
-    if not cache or page < cache.first or page > cache.last then
-        local index = upperBound(footer.boundaries, page)
-        local first = footer.boundaries[index - 1] or 1
-        local last = (footer.boundaries[index] or footer.total + 1) - 1
-        cache = { first = first, last = last, title = chapterTitle(ui, page) }
-        footer.chapter_cache = cache
-        if footer.chapter then footer.chapter:free() end
-        footer.chapter = TextWidget:new{
-            text = cache.title, face = footer.chapter_face, max_width = footer.text_width,
-        }
-    end
-    local tick_index = upperBound(footer.chapter_ticks, page)
-    local next_chapter = footer.chapter_ticks[tick_index]
-    local left
-    if next_chapter then
-        left = next_chapter - page - 1
-        if document.hasHiddenFlows and document:hasHiddenFlows() then
-            local flows = footer.flow_cache[next_chapter]
-            if not flows then
-                local start = footer.chapter_ticks[tick_index - 1] or 1
-                flows = { counts = {} }
-                local count = 0
-                for p = next_chapter - 1, start, -1 do
-                    if document:getPageFlow(p) ~= 0 then count = count + 1 end
-                    flows.counts[p] = count
-                end
-                footer.flow_cache[next_chapter] = flows
-            end
-            if document:getPageFlow(page) == 0 then
-                left = left - (flows.counts[page] or 0)
-            end
-        end
-    end
+    if footer.chapter then footer.chapter:free() end
+    footer.chapter = TextWidget:new{
+        text = chapterTitle(ui, page), face = footer.chapter_face, max_width = footer.text_width,
+    }
+    local left = ui.toc and ui.toc:getChapterPagesLeft(page, true)
     footer.page = page
     footer.percent = footer.total > 0 and page / footer.total or 0
     local status = T(_("Page %1 of %2"), page, footer.total)
@@ -852,7 +813,6 @@ local function readingFooter(ui)
     footer.track_x1 = w - pad
     footer.track_cy = footer.y + U(95)
     footer.ticks = {}
-    footer.boundaries, footer.chapter_ticks, footer.flow_cache = {}, {}, {}
     if ui.toc and ui.toc.getTocTicksFlattened then
         local ok, ticks = pcall(function() return ui.toc:getTocTicksFlattened() end)
         if ok and type(ticks) == "table" and total > 0 then
@@ -862,16 +822,7 @@ local function readingFooter(ui)
                 end
             end
         end
-        local nav_ok, nav_ticks = pcall(function() return ui.toc:getTocTicksFlattened(true) end)
-        if nav_ok and type(nav_ticks) == "table" then footer.chapter_ticks = nav_ticks end
     end
-    for _i, entry in ipairs(ui.toc and ui.toc.toc or {}) do
-        if type(entry.page) == "number" then
-            table.insert(footer.boundaries, entry.page)
-            table.insert(footer.boundaries, entry.page + 1)
-        end
-    end
-    table.sort(footer.boundaries)
     updateFooter(ui, footer, page)
     return footer
 end
@@ -913,11 +864,14 @@ local function paintFooter(bb, footer, w)
     if knob_x > x0 then
         bb:paintRoundedRect(x0, cy - math.floor(thick / 2), knob_x - x0, thick, black, math.floor(thick / 2))
     end
-    if footer.origin_percent then
-        local origin_x = x0 + math.floor(footer.origin_percent * travel)
-        bb:paintRect(origin_x - U(2), cy - U(9), U(4), U(18), black)
-    end
     local d = U(21)
+    if footer.origin_page and footer.page ~= footer.origin_page and footer.total > 0 then
+        local origin_x = x0 + math.floor(footer.origin_page / footer.total * travel)
+        local border = math.max(1, U.ceil(1.5))
+        bb:paintRoundedRect(origin_x - math.floor(d / 2), cy - math.floor(d / 2), d, d, black, math.floor(d / 2))
+        bb:paintRoundedRect(origin_x - math.floor(d / 2) + border, cy - math.floor(d / 2) + border,
+            d - 2 * border, d - 2 * border, Blitbuffer.COLOR_WHITE, math.floor(d / 2) - border)
+    end
     bb:paintRoundedRect(knob_x - math.floor(d / 2), cy - math.floor(d / 2), d, d, black, math.floor(d / 2))
     if footer.drag_frac then
         local drag_x = x0 + math.floor(footer.drag_frac * travel)
@@ -1623,7 +1577,7 @@ function Panel:init()
             self.footer = readingFooter(self.ui)
             self.page_flip = PageFlip.new(self)
             if self.page_flip then
-                self.footer.origin_percent = self.footer.percent
+                self.footer.origin_page = self.footer.page
             end
         end
     end
@@ -1959,10 +1913,19 @@ end
 
 function Panel:rebuildFooter()
     if not (self.footer and self.ui and self.ui.document) then return end
+    local had_page_flip = self.page_flip ~= nil
+    if had_page_flip then self.page_flip:close() end
     self.footer.chapter:free()
     self.footer.info:free()
     self.footer.grid_icon:free()
     self.footer = readingFooter(self.ui)
+    if had_page_flip then
+        self.page_flip = PageFlip.new(self)
+        if self.page_flip then
+            self.footer.origin_page = self.footer.page
+            self.page_flip:setPage(self.footer.page, self.footer.total)
+        end
+    end
     UIManager:setDirty(self, "ui", self:footerRegion())
 end
 
