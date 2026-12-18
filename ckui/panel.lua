@@ -795,10 +795,10 @@ local function readingFooter(ui)
     local pad = U(21.27)
     local nav_w = U(56)
     footer.pad, footer.nav_w, footer.text_width = pad, nav_w, w - 2 * (pad + nav_w)
-    footer.prev_rect = Geom:new{ x = 0, y = footer.y, w = pad + nav_w, h = U(68) }
-    footer.next_rect = Geom:new{ x = w - pad - nav_w, y = footer.y, w = pad + nav_w, h = U(68) }
+    footer.prev_rect = Geom:new{ x = 0, y = footer.y, w = pad + nav_w, h = U(76) }
+    footer.next_rect = Geom:new{ x = w - pad - nav_w, y = footer.y, w = pad + nav_w, h = U(76) }
     footer.info_rect = Geom:new{
-        x = pad + nav_w, y = footer.y + U(34), w = w - 2 * (pad + nav_w), h = U(34),
+        x = pad + nav_w, y = footer.y + U(40), w = w - 2 * (pad + nav_w), h = U(34),
     }
     local icon = U(22)
     footer.grid_icon = ImageWidget:new{
@@ -808,10 +808,10 @@ local function readingFooter(ui)
         height = icon,
         alpha = true,
     }
-    footer.grid_rect = Geom:new{ x = 0, y = footer.y + U(68), w = pad + U(44), h = U(50) }
+    footer.grid_rect = Geom:new{ x = 0, y = footer.y + U(76), w = pad + U(44), h = U(42) }
     footer.track_x0 = pad + U(52)
     footer.track_x1 = w - pad
-    footer.track_cy = footer.y + U(95)
+    footer.track_cy = footer.y + U(94)
     footer.ticks = {}
     if ui.toc and ui.toc.getTocTicksFlattened then
         local ok, ticks = pcall(function() return ui.toc:getTocTicksFlattened() end)
@@ -840,11 +840,11 @@ local function paintFooter(bb, footer, w)
             bb:paintRect(cx + dx, cy + i, thick, thick, black)
         end
     end
-    chevron(footer.pad + math.floor(footer.nav_w / 2), footer.y + U(34), -1)
-    chevron(w - footer.pad - math.floor(footer.nav_w / 2), footer.y + U(34), 1)
+    chevron(footer.pad + math.floor(footer.nav_w / 2), footer.y + U(38), -1)
+    chevron(w - footer.pad - math.floor(footer.nav_w / 2), footer.y + U(38), 1)
     local chapter, info = footer.chapter, footer.info
-    chapter:paintTo(bb, math.floor((w - chapter:getSize().w) / 2), footer.y + capTop(chapter, footer.chapter_face, U(20)))
-    info:paintTo(bb, math.floor((w - info:getSize().w) / 2), footer.y + capTop(info, footer.info_face, U(50)))
+    chapter:paintTo(bb, math.floor((w - chapter:getSize().w) / 2), footer.y + capTop(chapter, footer.chapter_face, U(22)))
+    info:paintTo(bb, math.floor((w - info:getSize().w) / 2), footer.y + capTop(info, footer.info_face, U(54)))
     -- Scrubber row: grid icon, ticks, track, knob.
     local grid = footer.grid_icon
     local grid_size = grid:getSize()
@@ -1723,7 +1723,7 @@ function Panel:onPanPanel(_ev, ges)
     end
     local footer = self.footer
     if footer and not self.footer_hidden and
-            (self.footer_dragging or (start.y >= footer.y + U(68)
+            (self.footer_dragging or (start.y >= footer.y + U(76)
             and start.x >= footer.track_x0 - U(20))) then
         self.footer_dragging = true
         local frac = self:footerFracAt(ges.pos)
@@ -1979,7 +1979,7 @@ function Panel:onTapPanel(_ev, ges)
         elseif footer.grid_rect:contains(pos) then
             UIManager:close(self)
             self.ui:handleEvent(Event:new("ShowPageBrowser"))
-        elseif pos.y >= footer.y + U(68) and pos.x >= footer.track_x0 - U(20) then
+        elseif pos.y >= footer.y + U(76) and pos.x >= footer.track_x0 - U(20) then
             self:footerSeek(self:footerFracAt(pos))
         elseif footer.info_rect:contains(pos)
                 and G_reader_settings:isTrue("ckui_bottom_row_skimto") then
