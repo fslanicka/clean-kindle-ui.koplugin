@@ -82,3 +82,7 @@ git clone https://github.com/fslanicka/clean-kindle-ui.koplugin.git /path/to/kor
 | **macOS** | `~/Library/Application Support/koreader/plugins/` |
 | **Linux** | `~/.config/koreader/plugins/` |
 | **PocketBook** | `/applications/koreader/plugins/` |
+
+## Credits
+
+Parts of this plugin were developed from and inspired by [kindleui.koplugin](https://github.com/hhoangg/kindleui.koplugin) by [Hoàng (@hhoangg)](https://github.com/hhoangg).
