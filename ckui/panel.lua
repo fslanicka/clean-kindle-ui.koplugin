@@ -25,6 +25,7 @@ local BookMenu = require("ckui/bookmenu")
 local Common = require("ckui/common")
 local PageFlip = require("ckui/pageflip")
 local Rotation = require("ckui/rotation")
+local Sync = require("ckui/sync")
 local T = require("ffi/util").template
 local Screen = Device.screen
 local Airplane = Common.Airplane
@@ -1237,6 +1238,17 @@ local CATALOG = {
                         })
                     end
                 end,
+            }
+        end,
+    },
+    {
+        id = "sync_furthest",
+        build = function(panel)
+            return {
+                icon = "sync.svg",
+                label = _("Sync"),
+                run = function() Sync.run(panel.ui, panel) end,
+                hold = function() Sync.choose(panel.ui, panel) end,
             }
         end,
     },

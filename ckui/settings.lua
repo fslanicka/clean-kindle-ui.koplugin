@@ -23,6 +23,7 @@ local BUTTON_NAMES = {
     calibre = _("Calibre wireless connection"),
     sync = _("Sync progress (push)"),
     sync_pull = _("Sync progress (pull)"),
+    sync_furthest = _("Sync furthest page"),
     orientation = _("Rotation"),
     page_turn = _("Invert page-turn buttons"),
     statistics = _("Reading statistics"),
