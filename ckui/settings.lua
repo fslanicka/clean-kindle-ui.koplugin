@@ -42,7 +42,7 @@ local function readMetaVersion()
             return meta.version
         end
     end
-    return "0.6.4"
+    return "0.6.5"
 end
 
 local Settings = {}
