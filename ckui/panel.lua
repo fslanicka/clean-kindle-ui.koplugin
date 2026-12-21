@@ -654,6 +654,7 @@ local AutoBrightness = {}
 
 local SERVICE = "com.lab126.powerd"
 local PROPERTY = "flAuto"
+local SENSOR_PROPERTY = "alsLux"
 
 local function withLipc(fn)
     local ok, lipc = pcall(require, "liblipclua")
@@ -670,7 +671,14 @@ local function read()
 end
 
 function AutoBrightness.isSupported()
-    return Device:isKindle() and Device:hasLightSensor() and read() ~= nil
+    if not (Device:isKindle() and Device:hasLightSensor()) then return false end
+    -- flAuto exists even on Kindles without an ambient light sensor (for
+    -- example the base Colorsoft and Paperwhite), where powerd silently
+    -- refuses to set it. alsLux is only present with a sensor.
+    return withLipc(function(handle)
+        return handle:get_int_property(SERVICE, PROPERTY) ~= nil
+            and handle:get_int_property(SERVICE, SENSOR_PROPERTY) ~= nil
+    end) == true
 end
 
 function AutoBrightness.isOn()
