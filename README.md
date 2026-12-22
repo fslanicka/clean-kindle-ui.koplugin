@@ -46,6 +46,7 @@ A clean, Kindle-inspired UI plugin for [KOReader](https://koreader.rocks/) that 
 ### 4. Control Center (`ckui/panel.lua`, `ckui/settings.lua`)
 - Swipe down from the top edge (or enable **Two-finger swipe down opens Control Centre** for Android devices).
 - Customizable quick-action tiles: **Rotation**, **Dark Mode**, **Wi-Fi**, **Bluetooth**, **LocalSend**, **Calibre**, **Sync progress (push / pull / furthest page)** (KOSync), **Bookmarks**, **Collections**, **Reading statistics**, **Sleep**, **All Settings**, and more.
+- **Sync Furthest** is optional. It pushes if this device is ahead or the server has no position, and asks before jumping if the server is ahead. Hold the tile for a manual Push or Pull. The comparison and update are separate KOSync requests; avoid syncing the same book simultaneously on multiple devices.
 - **SSH server:** Enable the optional **SSH** tile in **All Settings → Tools → Clean Kindle UI → Quick panel buttons**. It appears only when KOReader's SSH plugin is loaded and toggles the server using its existing configuration.
 - Frontlight **Brightness** and **Warmth** sliders with schedule support (`ckui/warmth.lua`).
 

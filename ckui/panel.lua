@@ -1246,7 +1246,7 @@ local CATALOG = {
         build = function(panel)
             return {
                 icon = "sync.svg",
-                label = _("Sync"),
+                label = _("Sync Furthest"),
                 run = function() Sync.run(panel.ui, panel) end,
                 hold = function() Sync.choose(panel.ui, panel) end,
             }

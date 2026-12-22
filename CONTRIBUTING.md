@@ -106,6 +106,8 @@ feature or fix pull request unless asked.
 
 - At minimum, verify Lua syntax of changed files (for example with
   KOReader's `luajit -bl` or by loading the plugin).
+- Run `luajit tests/sync.lua` from the plugin root for Sync Furthest
+  regression tests. They do not use a live KOSync server.
 - Test on a real device when possible and say in the pull request what
   was tested and on which device/screen size. If a change could not be
   device-tested, say so plainly.

@@ -1,5 +1,6 @@
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
+local Device = require("device")
 local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
 local NetworkMgr = require("ui/network/manager")
@@ -17,7 +18,7 @@ local _ = require("gettext")
 -- to asking the user to push or pull through the stock events.
 local Sync = {}
 
-local in_flight = false
+local in_flight
 
 local function info(text)
     UIManager:show(InfoMessage:new{ text = text, timeout = 3 })
@@ -53,7 +54,7 @@ local function furthestSupport()
         return nil, nil, "unsupported"
     end
     for _i, method in ipairs({
-        "getDocumentDigest", "getLastPercent", "syncToProgress", "updateProgress",
+        "getDocumentDigest", "getLastPercent", "getLastProgress", "getMetadata", "syncToProgress",
     }) do
         if type(kosync[method]) ~= "function" then return nil, nil, "unsupported" end
     end
@@ -64,11 +65,26 @@ local function furthestSupport()
     return kosync, client
 end
 
-function Sync.decide(local_percentage, server_percentage)
-    if server_percentage == nil then return "push" end
-    if local_percentage > server_percentage then return "push" end
-    if server_percentage > local_percentage then return "pull" end
-    return "equal"
+local function validPercentage(value)
+    return type(value) == "number" and value >= 0 and value <= 1
+end
+
+local function validProgress(document, progress)
+    if document.info.has_pages then
+        local page = tonumber(progress)
+        return page and page >= 1 and page % 1 == 0
+    end
+    return type(progress) == "string" and progress:find("%S") ~= nil
+end
+
+local function jumpToProgress(kosync, document, progress)
+    if document.info.has_pages then
+        if tonumber(progress) > document:getPageCount() then return false end
+    elseif not document:isXPointerInDocument(progress) then
+        return false
+    end
+    kosync:syncToProgress(progress)
+    return true
 end
 
 local function fire(ui, event)
@@ -80,6 +96,10 @@ end
 function Sync.choose(ui, panel)
     if not (ui and ui.document) then
         info(_("Open a book to sync its reading progress."))
+        return
+    end
+    if in_flight then
+        info(_("Sync already in progress."))
         return
     end
     if not kosyncInstance() then
@@ -127,15 +147,20 @@ function Sync.run(ui, panel)
         end
         return
     end
-    if not kosync.settings.username or not kosync.settings.userkey then
+    local settings = kosync.settings
+    local username, userkey = settings.username, settings.userkey
+    if not username or not userkey then
         info(_("Please register or login before using the progress synchronization feature."))
-        return
-    end
-    if NetworkMgr:willRerunWhenOnline(function() Sync.run(ui, panel) end) then
         return
     end
 
     local document = ui.document
+    if NetworkMgr:willRerunWhenOnline(function()
+        if ui.document == document then Sync.run(ui, panel) end
+    end) then
+        return
+    end
+
     local ok_digest, digest = pcall(kosync.getDocumentDigest, kosync)
     if not ok_digest or not digest then
         Sync.choose(ui, panel)
@@ -143,81 +168,109 @@ function Sync.run(ui, panel)
     end
 
     local ok_client, client = pcall(Client.new, Client, {
-        custom_url = kosync.settings.custom_server,
+        custom_url = settings.custom_server,
         service_spec = kosync.path .. "/api.json",
     })
-    if not ok_client or type(client) ~= "table" or type(client.get_progress) ~= "function" then
+    if not ok_client or type(client) ~= "table" or type(client.get_progress) ~= "function"
+            or type(client.update_progress) ~= "function" then
         Sync.choose(ui, panel)
         return
     end
 
-    in_flight = true
-    local ok_call = pcall(client.get_progress, client,
-        kosync.settings.username, kosync.settings.userkey, digest,
-        function(ok, body)
-            in_flight = false
-            -- The book may have been closed or swapped while waiting.
-            if ui.document ~= document then return end
-            if not ok or type(body) ~= "table" then
-                syncError()
-                return
-            end
-
-            local server_percentage = tonumber(body.percentage)
-            if body.percentage ~= nil and (not server_percentage
-                    or server_percentage < 0 or server_percentage > 1) then
-                syncError()
-                return
-            end
-            if server_percentage then
-                -- Same rounding stock KOSync applies before comparing.
-                server_percentage = math.floor(server_percentage * 10000) / 10000
-            end
-
-            -- Read the local position now, not from before the request:
-            -- the panel is closed while waiting, so the user may have
-            -- paged on, and pushing a stale decision could overwrite the
-            -- furthest position with a lower one.
-            local ok_percent, local_percentage = pcall(kosync.getLastPercent, kosync)
-            if not ok_percent or type(local_percentage) ~= "number" then
-                Sync.choose(ui, panel)
-                return
-            end
-
-            local decision = Sync.decide(local_percentage, server_percentage)
-            if decision == "push" then
-                if not pcall(kosync.updateProgress, kosync, true, true) then
-                    Sync.choose(ui, panel)
-                end
-            elseif decision == "equal" then
-                info(_("The progress has already been synchronized."))
-            elseif type(body.progress) ~= "string" and type(body.progress) ~= "number" then
-                syncError()
-            else
-                local device = body.device
-                local text = type(device) == "string" and device ~= ""
-                    and T(_("Sync to furthest page %1% from device '%2'?"),
-                        math.floor(server_percentage * 100 + 0.5), device)
-                    or T(_("Sync to furthest page %1%?"),
-                        math.floor(server_percentage * 100 + 0.5))
-                UIManager:show(ConfirmBox:new{
-                    text = text,
-                    ok_text = _("Sync"),
-                    ok_callback = function()
-                        if ui.document ~= document then return end
-                        if pcall(kosync.syncToProgress, kosync, body.progress) then
-                            info(_("Progress has been synchronized."))
-                        else
-                            Sync.choose(ui, panel)
-                        end
-                    end,
-                })
-            end
-        end)
-    if not ok_call then
-        in_flight = false
-        Sync.choose(ui, panel)
+    local request = {}
+    in_flight = request
+    local function finish()
+        if in_flight ~= request then return false end
+        in_flight = nil
+        return ui.document == document
     end
+
+    local function fail()
+        if finish() then syncError() end
+    end
+
+    local function push(percentage)
+        local ok, progress, metadata = pcall(function()
+            return kosync:getLastProgress(), kosync:getMetadata()
+        end)
+        if not ok or not validProgress(document, progress) then
+            fail()
+            return
+        end
+        -- Wait for the stock client callback rather than queueing a retry
+        -- that would write the old position without comparing it again.
+        local sent = pcall(client.update_progress, client, username, userkey, digest,
+            metadata, progress, percentage, settings.kosync_hostname or Device.model, kosync.device_id,
+            function(success)
+                if not finish() then return end
+                if success then
+                    info(_("Progress has been pushed."))
+                else
+                    syncError()
+                end
+            end)
+        if not sent then fail() end
+    end
+
+    local reading = true
+    local ok_call = pcall(client.get_progress, client, username, userkey, digest, function(ok, body)
+        if not reading or in_flight ~= request then return end
+        reading = false
+        if ui.document ~= document then
+            finish()
+            return
+        end
+        if not ok or type(body) ~= "table" then
+            fail()
+            return
+        end
+
+        -- Only an empty response means there is no position on the server.
+        -- The stored percentage is already rounded by the sending device.
+        local server_percentage = tonumber(body.percentage)
+        if next(body) and (not validPercentage(server_percentage)
+                or not validProgress(document, body.progress)
+                or (body.document ~= nil and body.document ~= digest)) then
+            fail()
+            return
+        end
+
+        -- Read the local position after the GET in case the reader paged on.
+        local ok_percent, local_percentage = pcall(kosync.getLastPercent, kosync)
+        if not ok_percent or not validPercentage(local_percentage) then
+            fail()
+        elseif server_percentage == nil or local_percentage > server_percentage then
+            push(local_percentage)
+        elseif finish() then
+            if local_percentage == server_percentage then
+                info(_("The progress has already been synchronized."))
+                return
+            end
+            local device = body.device
+            local percentage = math.floor(server_percentage * 100 + 0.5)
+            local text = type(device) == "string" and device ~= ""
+                and T(_("Sync to furthest page %1% from device '%2'?"), percentage, device)
+                or T(_("Sync to furthest page %1%?"), percentage)
+            UIManager:show(ConfirmBox:new{
+                text = text,
+                ok_text = _("Sync"),
+                ok_callback = function()
+                    if ui.document ~= document then return end
+                    if in_flight then
+                        info(_("Sync already in progress."))
+                        return
+                    end
+                    local applied, jumped = pcall(jumpToProgress, kosync, document, body.progress)
+                    if applied and jumped then
+                        info(_("Progress has been synchronized."))
+                    else
+                        syncError()
+                    end
+                end,
+            })
+        end
+    end)
+    if not ok_call and reading then fail() end
 end
 
 return Sync
