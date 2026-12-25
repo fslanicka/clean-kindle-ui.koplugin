@@ -1252,6 +1252,22 @@ function GoTo.installReturns()
     local BookMapWidget = require("ui/widget/bookmapwidget")
     if BookMapWidget._ckui_return then return end
     BookMapWidget._ckui_return = true
+    -- Following an in-text link (footnote, index, cross-reference)
+    -- jumps through ReaderLink:onGotoLink, which saves the origin in
+    -- the location stack but shows no way back. Offer the return bar
+    -- like after a TOC jump. A footnote popup or an external-link
+    -- dialog does not change the page, so offer() stays silent then.
+    local ReaderLink = require("apps/reader/modules/readerlink")
+    local onGotoLink = ReaderLink.onGotoLink
+    ReaderLink.onGotoLink = function(link, ...)
+        local ui = link.ui
+        local before = ui and ui.document and snapshot(ui)
+        local handled = onGotoLink(link, ...)
+        if before then
+            ReturnBar.offer(ui, before)
+        end
+        return handled
+    end
     for _i, class in ipairs({ BookMapWidget, require("ui/widget/pagebrowserwidget") }) do
         local onTap = class.onTap
         class.onTap = function(widget, arg, ges)
