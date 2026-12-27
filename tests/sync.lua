@@ -11,7 +11,7 @@ local function test(name, fn)
 end
 
 local function fixture()
-    local f = { gets = {}, puts = {}, events = {}, jumps = {}, shown = {}, percentage = 0.4, progress = 40 }
+    local f = { gets = {}, puts = {}, events = {}, jumps = {}, shown = {}, warnings = {}, percentage = 0.4, progress = 40 }
     f.stock_pushes = 0
     local widget = { new = function(_, props) return props end }
     local client = {
@@ -38,6 +38,7 @@ local function fixture()
     f.client = client
     package.loaded["device"] = { model = "Fixture Model" }
     package.loaded["gettext"] = function(text) return text end
+    package.loaded["logger"] = { warn = function(...) table.insert(f.warnings, { ... }) end }
     package.loaded["ffi/util"] = { template = function(text) return text end }
     package.loaded["pluginloader"] = { loaded_plugins = { kosync = f.kosync } }
     package.loaded["KOSyncClient"] = { new = function() return client end }
@@ -81,6 +82,7 @@ test("malformed server records never write or report success", function()
         assert(#f.puts == 0 and f.stock_pushes == 0, "wrote progress for a malformed response")
         assert(not f.shown[1].ok_callback)
         assert(f.shown[1].text:find("Something went wrong", 1, true))
+        assert(#f.warnings == 1 and f.warnings[1][2] == "invalid server response")
     end
 end)
 
@@ -117,6 +119,12 @@ test("paging while waiting affects the comparison; repeat taps cannot overlap th
 end)
 
 test("failed requests release the lock without replaying a write", function()
+    local reasons = {
+        get_callback = "get_progress failed",
+        get_throw = "get_progress call failed",
+        put_callback = "push failed",
+        put_throw = "update_progress call failed",
+    }
     for _, phase in ipairs{ "get_callback", "get_throw", "put_callback", "put_throw" } do
         local f = fixture()
         local function throw() error("transport failed") end
@@ -132,6 +140,7 @@ test("failed requests release the lock without replaying a write", function()
             if phase == "put_callback" then f.puts[1][9](false, 500) end
         end
         assert(f.shown[1].text:find("Something went wrong", 1, true))
+        assert(#f.warnings == 1 and f.warnings[1][2] == reasons[phase])
         local gets, puts = #f.gets, #f.puts
         f.run()
         assert(#f.gets == gets + 1 and #f.puts == puts)

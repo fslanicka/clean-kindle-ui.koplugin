@@ -4,6 +4,7 @@ local Device = require("device")
 local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
 local NetworkMgr = require("ui/network/manager")
+local logger = require("logger")
 local UIManager = require("ui/uimanager")
 local T = require("ffi/util").template
 local _ = require("gettext")
@@ -24,7 +25,10 @@ local function info(text)
     UIManager:show(InfoMessage:new{ text = text, timeout = 3 })
 end
 
-local function syncError()
+-- The reason is a developer-facing constant for crash.log, never user
+-- data: the generic message alone made past failures undiagnosable.
+local function syncError(reason)
+    logger.warn("Clean Kindle UI: sync furthest failed:", reason or "unknown")
     info(_("Something went wrong when syncing progress, please check your network connection and try again later."))
 end
 
@@ -185,16 +189,20 @@ function Sync.run(ui, panel)
         return ui.document == document
     end
 
-    local function fail()
-        if finish() then syncError() end
+    local function fail(reason)
+        if finish() then syncError(reason) end
     end
 
     local function push(percentage)
         local ok, progress, metadata = pcall(function()
             return kosync:getLastProgress(), kosync:getMetadata()
         end)
-        if not ok or not validProgress(document, progress) then
-            fail()
+        if not ok then
+            fail("reading local progress failed")
+            return
+        end
+        if not validProgress(document, progress) then
+            fail("invalid local progress")
             return
         end
         -- Wait for the stock client callback rather than queueing a retry
@@ -206,10 +214,10 @@ function Sync.run(ui, panel)
                 if success then
                     info(_("Progress has been pushed."))
                 else
-                    syncError()
+                    syncError("push failed")
                 end
             end)
-        if not sent then fail() end
+        if not sent then fail("update_progress call failed") end
     end
 
     local reading = true
@@ -221,7 +229,7 @@ function Sync.run(ui, panel)
             return
         end
         if not ok or type(body) ~= "table" then
-            fail()
+            fail("get_progress failed")
             return
         end
 
@@ -231,14 +239,16 @@ function Sync.run(ui, panel)
         if next(body) and (not validPercentage(server_percentage)
                 or not validProgress(document, body.progress)
                 or (body.document ~= nil and body.document ~= digest)) then
-            fail()
+            fail("invalid server response")
             return
         end
 
         -- Read the local position after the GET in case the reader paged on.
         local ok_percent, local_percentage = pcall(kosync.getLastPercent, kosync)
-        if not ok_percent or not validPercentage(local_percentage) then
-            fail()
+        if not ok_percent then
+            fail("reading local percentage failed")
+        elseif not validPercentage(local_percentage) then
+            fail("invalid local percentage")
         elseif server_percentage == nil or local_percentage > server_percentage then
             push(local_percentage)
         elseif finish() then
@@ -264,13 +274,13 @@ function Sync.run(ui, panel)
                     if applied and jumped then
                         info(_("Progress has been synchronized."))
                     else
-                        syncError()
+                        syncError("jump failed")
                     end
                 end,
             })
         end
     end)
-    if not ok_call and reading then fail() end
+    if not ok_call and reading then fail("get_progress call failed") end
 end
 
 return Sync
