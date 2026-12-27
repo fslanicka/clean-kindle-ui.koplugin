@@ -113,7 +113,6 @@ feature or fix pull request unless asked.
 - Test on a real device when possible and say in the pull request what
   was tested and on which device/screen size. If a change could not be
   device-tested, say so plainly.
-- For UI changes, include before/after screenshots in the pull request.
 
 ## Pull request description
 
@@ -121,8 +120,9 @@ Please include:
 
 - What changed and why (link the issue, if any).
 - How it was verified: syntax check, simulation, device test.
-- Screenshots for visible UI changes.
 - Anything intentionally left out or still open.
+
+Screenshots are optional for UI changes.
 
 AI-assisted contributions are welcome; please note it in the pull
 request description (for example "Prepared by <tool> for <author>") so
