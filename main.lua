@@ -212,7 +212,11 @@ local function bottomBar(fm, active, menu)
                 menu.close_callback()
             elseif fm.file_chooser.path ~= filemanagerutil.getHomeFolder() or Library.inSeries(fm.file_chooser) then
                 fm.file_chooser:changeToPath(filemanagerutil.getHomeFolder())
-            else
+            -- Already home: stock goHome() jumps to page 1 and
+            -- refreshes the listing, picking up books added
+            -- externally (e.g. over SCP) while the library was open.
+            -- It only fails without any home folder at all.
+            elseif not fm.file_chooser:goHome() then
                 fm.file_chooser:onGotoPage(1)
             end
         else
