@@ -26,6 +26,7 @@ local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local ffiUtil = require("ffi/util")
+local logger = require("logger")
 local util = require("util")
 local _ = require("gettext")
 local C_ = _.pgettext
@@ -122,9 +123,13 @@ function Selection.maxSelectable(available_count)
     return Selection.MAX_BAR_CELLS - 1
 end
 
+-- Returns the button table and its label, or nil when the action should
+-- not be offered. The label comes from text_func when present, like the
+-- stock Button widget, falling back to a valid text. The button table is
+-- never mutated: a plugin may return a shared or cached table.
 local function inspectHighlightButton(fn_button, proxy, index)
     local ok, btn = pcall(fn_button, proxy, index)
-    if not (ok and type(btn) == "table" and type(btn.text) == "string" and btn.text ~= "") then
+    if not (ok and type(btn) == "table") then
         return nil
     end
     if type(btn.show_in_highlight_dialog_func) == "function" then
@@ -133,7 +138,41 @@ local function inspectHighlightButton(fn_button, proxy, index)
             return nil
         end
     end
-    return btn
+    local label
+    if type(btn.text_func) == "function" then
+        local tok, text = pcall(btn.text_func)
+        if tok and type(text) == "string" and text:match("%S") then
+            label = text
+        end
+    end
+    if not label and type(btn.text) == "string" and btn.text:match("%S") then
+        label = btn.text
+    end
+    if not label then
+        return nil
+    end
+    return btn, label
+end
+
+local function highlightButtonEnabled(btn, id)
+    if not btn.enabled_func then
+        return btn.enabled ~= false
+    end
+    local ok, enabled = pcall(btn.enabled_func)
+    if not ok then
+        logger.warn("Clean Kindle UI: could not determine highlight action state:", id, enabled)
+        return false
+    end
+    return enabled
+end
+
+local function enabledHighlightCallback(hl, id, index)
+    local fn_button = hl._highlight_buttons and hl._highlight_buttons[id]
+    if not fn_button then return end
+    local ok, btn = pcall(fn_button, hl, index)
+    if ok and type(btn) == "table" and type(btn.callback) == "function" and highlightButtonEnabled(btn, id) then
+        return btn.callback
+    end
 end
 
 function Selection.availableItems(ui)
@@ -145,9 +184,9 @@ function Selection.availableItems(ui)
         local items = {}
         for id, fn_button in ffiUtil.orderedPairs(hl._highlight_buttons) do
             if id ~= DETAILS_BUTTON then
-                local btn = inspectHighlightButton(fn_button, proxy, nil)
+                local btn, label = inspectHighlightButton(fn_button, proxy, nil)
                 if btn then
-                    table.insert(items, { id = id, text = btn.text })
+                    table.insert(items, { id = id, text = label })
                 end
             end
         end
@@ -736,8 +775,9 @@ function SelectionBar:buildCells()
     local index = self.index
     local buttons = hl._highlight_buttons or {}
     local proxy = hl
-    if index and not hl.selected_text then
-        local ann = hl.ui.annotation and hl.ui.annotation.annotations[index]
+    local selected_index = self.fragment and hl.highlight_idx or index
+    if selected_index and (self.fragment or not hl.selected_text) then
+        local ann = hl.ui.annotation and hl.ui.annotation.annotations[selected_index]
         if ann then
             proxy = setmetatable({ selected_text = ann }, { __index = hl })
         end
@@ -747,7 +787,7 @@ function SelectionBar:buildCells()
     local hidden_count = 0
     for id, fn_button in ffiUtil.orderedPairs(buttons) do
         if id ~= DETAILS_BUTTON then
-            local btn = inspectHighlightButton(fn_button, proxy, index)
+            local btn, label = inspectHighlightButton(fn_button, proxy, index)
             if btn then
                 if chosen_set[id] and #cells < Selection.MAX_BAR_CELLS then
                     on_bar[id] = true
@@ -760,9 +800,9 @@ function SelectionBar:buildCells()
                     else
                         table.insert(cells, {
                             id = id,
-                            text = btn.text,
+                            text = label,
                             action = "custom",
-                            disabled = btn.enabled == false,
+                            button = btn,
                         })
                     end
                 else
@@ -800,7 +840,7 @@ function SelectionBar:layout()
                     text = cell.text,
                     face = self.face,
                     bold = true,
-                    fgcolor = cell.active and WHITE or (cell.disabled and Blitbuffer.COLOR_GRAY or BLACK),
+                    fgcolor = cell.active and WHITE or BLACK,
                     max_width = text_cap,
                 }
             end
@@ -943,6 +983,9 @@ function SelectionBar:paintCells(bb)
             bb:paintRect(cell.x, f.y + U(8), U.ceil(1), self.bar_h - 2 * U(8), Gray.divider)
         end
         local content = cell.label or cell.icon
+        if cell.button and not cell.active then
+            content.fgcolor = highlightButtonEnabled(cell.button, cell.id) and BLACK or Blitbuffer.COLOR_GRAY
+        end
         local size = content:getSize()
         local y = cell.label and f.y + capTop(cell.label, self.face, math.floor(self.bar_h / 2)) or f.y + math.floor((self.bar_h - size.h) / 2)
         content:paintTo(bb, cell.x + math.floor((cell.w - size.w) / 2), y)
@@ -1109,12 +1152,10 @@ function SelectionBar:onTapBar(_ev, ges)
         if pos.y < self.frame.y + self.bar_h then
             for _i, cell in ipairs(self.cells) do
                 if pos.x >= cell.x and pos.x < cell.x + cell.w then
-                    if not cell.disabled then
-                        if cell.action == "custom" then
-                            self:runButton(cell.id)
-                        else
-                            self[cell.action](self)
-                        end
+                    if cell.action == "custom" then
+                        self:runButton(cell.id)
+                    else
+                        self[cell.action](self)
                     end
                     break
                 end
@@ -1223,18 +1264,19 @@ end
 function SelectionBar:runButton(id)
     local hl = self.hl
     local index = self.index
-    self:dismiss()
-    if index and not hl.selected_text then
+    local selected_text = hl.selected_text
+    if index and not selected_text then
         local ann = hl.ui.annotation and hl.ui.annotation.annotations[index]
         if ann then
             hl.selected_text = util.tableDeepCopy(ann)
         end
     end
-    local fn_button = hl._highlight_buttons and hl._highlight_buttons[id]
-    if not fn_button then return end
-    local ok, btn = pcall(fn_button, hl, index)
-    if ok and type(btn) == "table" and btn.enabled ~= false and type(btn.callback) == "function" then
-        btn.callback()
+    local callback = enabledHighlightCallback(hl, id, index)
+    if callback then
+        self:dismiss()
+        callback()
+    else
+        hl.selected_text = selected_text
     end
 end
 
@@ -1372,6 +1414,20 @@ local function finishSelectMode(hl)
     end
     UIManager:setDirty(hl.dialog, "ui")
     return index, item
+end
+
+local function runSelectModeButton(hl, cell)
+    if not highlightButtonEnabled(cell.button, cell.id) then return end
+    local index, item = finishSelectMode(hl)
+    if not item then return end
+    local selected_text = hl.selected_text
+    hl.selected_text = util.tableDeepCopy(item)
+    local callback = enabledHighlightCallback(hl, cell.id, index)
+    if callback then
+        callback()
+    else
+        hl.selected_text = selected_text
+    end
 end
 
 local SELECT_ACTIONS = {
@@ -1621,22 +1677,10 @@ function Selection.install()
         if bar and ges and bar.frame:contains(ges.pos) then
             for _i, cell in ipairs(bar.cells) do
                 if ges.pos.x >= cell.x and ges.pos.x < cell.x + cell.w then
-                    if not cell.disabled then
-                        if cell.action == "custom" then
-                            local index, item = finishSelectMode(hl)
-                            if item then
-                                hl.selected_text = util.tableDeepCopy(item)
-                                local fn_button = hl._highlight_buttons and hl._highlight_buttons[cell.id]
-                                if fn_button then
-                                    local ok, btn = pcall(fn_button, hl, index)
-                                    if ok and type(btn) == "table" and btn.enabled ~= false and type(btn.callback) == "function" then
-                                        btn.callback()
-                                    end
-                                end
-                            end
-                        else
-                            SELECT_ACTIONS[cell.action](hl)
-                        end
+                    if cell.action == "custom" then
+                        runSelectModeButton(hl, cell)
+                    else
+                        SELECT_ACTIONS[cell.action](hl)
                     end
                     break
                 end
