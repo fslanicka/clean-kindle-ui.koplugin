@@ -122,9 +122,26 @@ function Selection.maxSelectable(available_count)
     return Selection.MAX_BAR_CELLS - 1
 end
 
+-- Returns the button table and its label, or nil when the action should
+-- not be offered. The label comes from text_func when present, like the
+-- stock Button widget, falling back to a valid text. The button table is
+-- never mutated: a plugin may return a shared or cached table.
 local function inspectHighlightButton(fn_button, proxy, index)
     local ok, btn = pcall(fn_button, proxy, index)
-    if not (ok and type(btn) == "table" and type(btn.text) == "string" and btn.text ~= "") then
+    if not (ok and type(btn) == "table") then
+        return nil
+    end
+    local label
+    if type(btn.text_func) == "function" then
+        local tok, text = pcall(btn.text_func)
+        if tok and type(text) == "string" and text:match("%S") then
+            label = text
+        end
+    end
+    if not label and type(btn.text) == "string" and btn.text:match("%S") then
+        label = btn.text
+    end
+    if not label then
         return nil
     end
     if type(btn.show_in_highlight_dialog_func) == "function" then
@@ -133,7 +150,7 @@ local function inspectHighlightButton(fn_button, proxy, index)
             return nil
         end
     end
-    return btn
+    return btn, label
 end
 
 function Selection.availableItems(ui)
@@ -145,9 +162,9 @@ function Selection.availableItems(ui)
         local items = {}
         for id, fn_button in ffiUtil.orderedPairs(hl._highlight_buttons) do
             if id ~= DETAILS_BUTTON then
-                local btn = inspectHighlightButton(fn_button, proxy, nil)
+                local btn, label = inspectHighlightButton(fn_button, proxy, nil)
                 if btn then
-                    table.insert(items, { id = id, text = btn.text })
+                    table.insert(items, { id = id, text = label })
                 end
             end
         end
@@ -747,7 +764,7 @@ function SelectionBar:buildCells()
     local hidden_count = 0
     for id, fn_button in ffiUtil.orderedPairs(buttons) do
         if id ~= DETAILS_BUTTON then
-            local btn = inspectHighlightButton(fn_button, proxy, index)
+            local btn, label = inspectHighlightButton(fn_button, proxy, index)
             if btn then
                 if chosen_set[id] and #cells < Selection.MAX_BAR_CELLS then
                     on_bar[id] = true
@@ -760,7 +777,7 @@ function SelectionBar:buildCells()
                     else
                         table.insert(cells, {
                             id = id,
-                            text = btn.text,
+                            text = label,
                             action = "custom",
                             disabled = btn.enabled == false,
                         })
