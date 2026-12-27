@@ -1252,6 +1252,32 @@ function GoTo.installReturns()
     local BookMapWidget = require("ui/widget/bookmapwidget")
     if BookMapWidget._ckui_return then return end
     BookMapWidget._ckui_return = true
+    -- Following an in-text link (footnote, index, cross-reference)
+    -- jumps through ReaderLink:onGotoLink, which saves the origin in
+    -- the location stack but shows no way back. Offer the return bar
+    -- like after a TOC jump. A footnote popup or an external-link
+    -- dialog does not change the page, so offer() stays silent then.
+    -- onGotoLink is also called with synthetic links for full-text
+    -- search and the latest-bookmark jump, which have their own way
+    -- back and must not offer the bar. A link actually followed from
+    -- the text carries where it was followed from (link_y/a_xpointer
+    -- in rolling mode, x0..y1 geometry in paging mode); the synthetic
+    -- ones carry only the target. Chained links keep the first
+    -- origin, like the bar after TOC and bookmark jumps: it returns
+    -- to where reading started, not one step back.
+    local ReaderLink = require("apps/reader/modules/readerlink")
+    local onGotoLink = ReaderLink.onGotoLink
+    ReaderLink.onGotoLink = function(self, target, neglect_current_location, ...)
+        local ui = self.ui
+        local followed = target and not neglect_current_location
+            and (target.link_y ~= nil or target.a_xpointer ~= nil or target.x0 ~= nil)
+        local before = followed and ui and ui.document and snapshot(ui)
+        local handled = onGotoLink(self, target, neglect_current_location, ...)
+        if before then
+            ReturnBar.offer(ui, before)
+        end
+        return handled
+    end
     for _i, class in ipairs({ BookMapWidget, require("ui/widget/pagebrowserwidget") }) do
         local onTap = class.onTap
         class.onTap = function(widget, arg, ges)
