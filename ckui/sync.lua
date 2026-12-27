@@ -4,6 +4,7 @@ local Device = require("device")
 local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
 local NetworkMgr = require("ui/network/manager")
+local logger = require("logger")
 local UIManager = require("ui/uimanager")
 local T = require("ffi/util").template
 local _ = require("gettext")
@@ -24,7 +25,10 @@ local function info(text)
     UIManager:show(InfoMessage:new{ text = text, timeout = 3 })
 end
 
-local function syncError()
+-- The reason is a developer-facing constant for crash.log, never user
+-- data: the generic message alone made past failures undiagnosable.
+local function syncError(reason)
+    logger.warn("Clean Kindle UI: sync furthest failed:", reason or "unknown")
     info(_("Something went wrong when syncing progress, please check your network connection and try again later."))
 end
 
@@ -161,9 +165,21 @@ function Sync.run(ui, panel)
         return
     end
 
+    local request = {}
+    in_flight = request
+    local function finish()
+        if in_flight ~= request then return false end
+        in_flight = nil
+        return ui.document == document
+    end
+
+    local function fail(reason)
+        if finish() then syncError(reason) end
+    end
+
     local ok_digest, digest = pcall(kosync.getDocumentDigest, kosync)
     if not ok_digest or not digest then
-        Sync.choose(ui, panel)
+        if finish() then Sync.choose(ui, panel) end
         return
     end
 
@@ -173,28 +189,20 @@ function Sync.run(ui, panel)
     })
     if not ok_client or type(client) ~= "table" or type(client.get_progress) ~= "function"
             or type(client.update_progress) ~= "function" then
-        Sync.choose(ui, panel)
+        if finish() then Sync.choose(ui, panel) end
         return
-    end
-
-    local request = {}
-    in_flight = request
-    local function finish()
-        if in_flight ~= request then return false end
-        in_flight = nil
-        return ui.document == document
-    end
-
-    local function fail()
-        if finish() then syncError() end
     end
 
     local function push(percentage)
         local ok, progress, metadata = pcall(function()
             return kosync:getLastProgress(), kosync:getMetadata()
         end)
-        if not ok or not validProgress(document, progress) then
-            fail()
+        if not ok then
+            fail("reading local progress failed")
+            return
+        end
+        if not validProgress(document, progress) then
+            fail("invalid local progress")
             return
         end
         -- Wait for the stock client callback rather than queueing a retry
@@ -206,12 +214,13 @@ function Sync.run(ui, panel)
                 if success then
                     info(_("Progress has been pushed."))
                 else
-                    syncError()
+                    syncError("push failed")
                 end
             end)
-        if not sent then fail() end
+        if not sent then fail("update_progress call failed") end
     end
 
+    local function start()
     local reading = true
     local ok_call = pcall(client.get_progress, client, username, userkey, digest, function(ok, body)
         if not reading or in_flight ~= request then return end
@@ -221,7 +230,7 @@ function Sync.run(ui, panel)
             return
         end
         if not ok or type(body) ~= "table" then
-            fail()
+            fail("get_progress failed")
             return
         end
 
@@ -231,14 +240,16 @@ function Sync.run(ui, panel)
         if next(body) and (not validPercentage(server_percentage)
                 or not validProgress(document, body.progress)
                 or (body.document ~= nil and body.document ~= digest)) then
-            fail()
+            fail("invalid server response")
             return
         end
 
         -- Read the local position after the GET in case the reader paged on.
         local ok_percent, local_percentage = pcall(kosync.getLastPercent, kosync)
-        if not ok_percent or not validPercentage(local_percentage) then
-            fail()
+        if not ok_percent then
+            fail("reading local percentage failed")
+        elseif not validPercentage(local_percentage) then
+            fail("invalid local percentage")
         elseif server_percentage == nil or local_percentage > server_percentage then
             push(local_percentage)
         elseif finish() then
@@ -264,13 +275,56 @@ function Sync.run(ui, panel)
                     if applied and jumped then
                         info(_("Progress has been synchronized."))
                     else
-                        syncError()
+                        syncError("jump failed")
                     end
                 end,
             })
         end
     end)
-    if not ok_call and reading then fail() end
+    if not ok_call and reading then fail("get_progress call failed") end
+    end
+
+    -- willRerunWhenOnline only guarantees Wi-Fi is connected, not that
+    -- DNS works yet; on device the rerun beat DNS by a second and the
+    -- GET failed. Wait for the online state itself, bounded, instead of
+    -- retrying blindly. Wi-Fi on but not connected will not fix itself
+    -- by waiting, so that fails immediately with its own reason.
+    local function networkState()
+        local function probe(name)
+            if type(NetworkMgr[name]) ~= "function" then return nil end
+            local ok, value = pcall(NetworkMgr[name], NetworkMgr)
+            if ok then return value end
+        end
+        return probe("isWifiOn"), probe("isConnected"), probe("isOnline")
+    end
+
+    local waited = 0
+    local function waitOnline()
+        if in_flight ~= request then return end
+        if ui.document ~= document then
+            finish()
+            return
+        end
+        local wifi_on, connected, online = networkState()
+        -- online == nil means the probe is unavailable on this platform;
+        -- fall back to the pre-existing behaviour and just try.
+        if online == nil or online then
+            if waited > 0 then
+                logger.info("Clean Kindle UI: network online after", waited, "s")
+            end
+            start()
+        elseif wifi_on and connected == false then
+            fail("wifi not connected")
+        elseif waited >= 10 then
+            logger.warn("Clean Kindle UI: network state wifi_on=", wifi_on,
+                "connected=", connected, "online=", online)
+            fail("network not online")
+        else
+            waited = waited + 1
+            UIManager:scheduleIn(1, waitOnline)
+        end
+    end
+    waitOnline()
 end
 
 return Sync
