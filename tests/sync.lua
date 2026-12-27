@@ -38,12 +38,15 @@ local function fixture()
     f.client = client
     package.loaded["device"] = { model = "Fixture Model" }
     package.loaded["gettext"] = function(text) return text end
-    package.loaded["logger"] = { warn = function(...) table.insert(f.warnings, { ... }) end }
+    package.loaded["logger"] = { warn = function(...) table.insert(f.warnings, { ... }) end, info = function() end }
     package.loaded["ffi/util"] = { template = function(text) return text end }
     package.loaded["pluginloader"] = { loaded_plugins = { kosync = f.kosync } }
     package.loaded["KOSyncClient"] = { new = function() return client end }
     package.loaded["ui/event"] = { new = function(_, name) return name end }
     package.loaded["ui/network/manager"] = {
+        isWifiOn = function() return true end,
+        isConnected = function() return f.connected ~= false end,
+        isOnline = function() return f.online ~= false end,
         willRerunWhenOnline = function(_, cb)
             if f.offline then
                 f.reconnect = cb
@@ -52,6 +55,7 @@ local function fixture()
         end,
     }
     package.loaded["ui/uimanager"] = {
+        scheduleIn = function(_, _, cb) f.scheduled = cb end,
         show = function(_, dialog) table.insert(f.shown, dialog) end,
         close = function() end,
     }
@@ -220,6 +224,45 @@ test("an unsupported smart client retains the manual stock actions", function()
     dialog.buttons[2][1].callback()
     assert(f.events[1] == "KOSyncPushProgress" and f.events[2] == "KOSyncPullProgress")
     assert(#f.gets == 0)
+end)
+
+
+test("waits for DNS after Wi-Fi connects, fails fast when not connected", function()
+    local f = fixture()
+    f.online = false
+    f.run()
+    assert(#f.gets == 0 and f.scheduled, "started before DNS was ready")
+    f.scheduled()
+    assert(#f.gets == 0, "started while still offline")
+    f.online = true
+    f.scheduled()
+    assert(#f.gets == 1, "did not start once online")
+    f.gets[1](true, {})
+    assert(#f.puts == 1)
+
+    local g = fixture()
+    g.online = false
+    g.connected = false
+    g.run()
+    assert(#g.gets == 0 and not g.scheduled, "waited for a network that is not connected")
+    assert(g.warnings[1][2] == "wifi not connected")
+
+    local h = fixture()
+    h.online = false
+    h.run()
+    for _ = 1, 10 do h.scheduled() end
+    assert(#h.gets == 0, "started after the wait timed out")
+    assert(h.warnings[#h.warnings][2] == "network not online")
+
+    local i = fixture()
+    i.online = false
+    i.run()
+    i.ui.document = {}
+    i.scheduled()
+    assert(#i.gets == 0, "started after the document changed")
+    i.online = true
+    i.run()
+    assert(#i.gets == 1, "lock was not released after document change")
 end)
 
 print(("Passed: %d, Failed: %d, Skipped: 0"):format(passed, failed))

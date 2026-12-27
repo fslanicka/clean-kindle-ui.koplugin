@@ -165,22 +165,6 @@ function Sync.run(ui, panel)
         return
     end
 
-    local ok_digest, digest = pcall(kosync.getDocumentDigest, kosync)
-    if not ok_digest or not digest then
-        Sync.choose(ui, panel)
-        return
-    end
-
-    local ok_client, client = pcall(Client.new, Client, {
-        custom_url = settings.custom_server,
-        service_spec = kosync.path .. "/api.json",
-    })
-    if not ok_client or type(client) ~= "table" or type(client.get_progress) ~= "function"
-            or type(client.update_progress) ~= "function" then
-        Sync.choose(ui, panel)
-        return
-    end
-
     local request = {}
     in_flight = request
     local function finish()
@@ -191,6 +175,22 @@ function Sync.run(ui, panel)
 
     local function fail(reason)
         if finish() then syncError(reason) end
+    end
+
+    local ok_digest, digest = pcall(kosync.getDocumentDigest, kosync)
+    if not ok_digest or not digest then
+        if finish() then Sync.choose(ui, panel) end
+        return
+    end
+
+    local ok_client, client = pcall(Client.new, Client, {
+        custom_url = settings.custom_server,
+        service_spec = kosync.path .. "/api.json",
+    })
+    if not ok_client or type(client) ~= "table" or type(client.get_progress) ~= "function"
+            or type(client.update_progress) ~= "function" then
+        if finish() then Sync.choose(ui, panel) end
+        return
     end
 
     local function push(percentage)
@@ -220,6 +220,7 @@ function Sync.run(ui, panel)
         if not sent then fail("update_progress call failed") end
     end
 
+    local function start()
     local reading = true
     local ok_call = pcall(client.get_progress, client, username, userkey, digest, function(ok, body)
         if not reading or in_flight ~= request then return end
@@ -281,6 +282,49 @@ function Sync.run(ui, panel)
         end
     end)
     if not ok_call and reading then fail("get_progress call failed") end
+    end
+
+    -- willRerunWhenOnline only guarantees Wi-Fi is connected, not that
+    -- DNS works yet; on device the rerun beat DNS by a second and the
+    -- GET failed. Wait for the online state itself, bounded, instead of
+    -- retrying blindly. Wi-Fi on but not connected will not fix itself
+    -- by waiting, so that fails immediately with its own reason.
+    local function networkState()
+        local function probe(name)
+            if type(NetworkMgr[name]) ~= "function" then return nil end
+            local ok, value = pcall(NetworkMgr[name], NetworkMgr)
+            if ok then return value end
+        end
+        return probe("isWifiOn"), probe("isConnected"), probe("isOnline")
+    end
+
+    local waited = 0
+    local function waitOnline()
+        if in_flight ~= request then return end
+        if ui.document ~= document then
+            finish()
+            return
+        end
+        local wifi_on, connected, online = networkState()
+        -- online == nil means the probe is unavailable on this platform;
+        -- fall back to the pre-existing behaviour and just try.
+        if online == nil or online then
+            if waited > 0 then
+                logger.info("Clean Kindle UI: network online after", waited, "s")
+            end
+            start()
+        elseif wifi_on and connected == false then
+            fail("wifi not connected")
+        elseif waited >= 10 then
+            logger.warn("Clean Kindle UI: network state wifi_on=", wifi_on,
+                "connected=", connected, "online=", online)
+            fail("network not online")
+        else
+            waited = waited + 1
+            UIManager:scheduleIn(1, waitOnline)
+        end
+    end
+    waitOnline()
 end
 
 return Sync
