@@ -86,4 +86,6 @@ git clone https://github.com/fslanicka/clean-kindle-ui.koplugin.git /path/to/kor
 
 ## Credits
 
-Parts of this plugin were developed from and inspired by [kindleui.koplugin](https://github.com/hhoangg/kindleui.koplugin) by [Hoàng (@hhoangg)](https://github.com/hhoangg).
+Parts of Clean Kindle UI were adapted from [kancelot/kindleui.koplugin](https://github.com/kancelot/kindleui.koplugin), a fork of [kindleui.koplugin](https://github.com/hhoangg/kindleui.koplugin) by [Hoàng (@hhoangg)](https://github.com/hhoangg).
+
+Thanks also to [@1231246](https://github.com/1231246) for creating [Kindle Clone UI for KOReader](https://github.com/1231246/kindle-clone-ui).
