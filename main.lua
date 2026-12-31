@@ -43,6 +43,7 @@ local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local filemanagerutil = require("apps/filemanager/filemanagerutil")
 local logger = require("logger")
 local _ = require("gettext")
+local T = require("ffi/util").template
 local Common = require("ckui/common")
 local Screen = Device.screen
 local Books = Library.Books
@@ -59,6 +60,7 @@ require("ckui/restyle").install()
 require("ckui/themes").install()
 require("ckui/selection").install()
 Library.install()
+require("ckui/collectionpicker").install()
 require("ckui/goto").Bookmarks.install()
 require("ckui/goto").installReturns()
 
@@ -256,6 +258,9 @@ local function tabFor(menu)
     if fm and fm.folder_shortcuts and menu._manager == fm.folder_shortcuts and not menu.select_callback then
         return "shortcuts"
     end
+    if menu._ckui_book_picker then
+        return "bookpick"
+    end
     if menu.name == "collections" and isMainUI(menu.ui) then
         return "collection"
     end
@@ -281,9 +286,9 @@ local function decorate(menu, active, orig_init)
     local bar
     if active == "bookmarks" then
         bar = nil
-    elseif active == "pick" then
+    elseif active == "pick" or active == "bookpick" then
         bar = Toolbar.actionBar(Screen:getWidth(), {
-            { icon = "check-white.svg", text = _("Save"), primary = true, callback = function() menu._ckui_apply() end },
+            { icon = "check-white.svg", text = active == "bookpick" and _("Add selected") or _("Save"), primary = true, callback = function() menu._ckui_apply() end },
             { icon = "close.svg", text = _("Cancel"), callback = function() menu.close_callback(true) end },
         })
     else
@@ -337,6 +342,11 @@ local function decorate(menu, active, orig_init)
         header = Toolbar.titleHeader(Screen:getWidth(),
             manager._ckui_adding and _("Add to collection") or _("Select collections"), nil, nil,
             function() manager:addCollection() end)
+    elseif active == "bookpick" then
+        local manager = menu._manager
+        header = Toolbar.titleHeader(Screen:getWidth(),
+            T(_("Add to %1"), manager:getCollectionTitle(menu._ckui_collection)), #menu.item_table,
+            function() menu.close_callback() end)
     end
     local header_h = header and header.dimen.h or 0
     local bar_h = bar and bar.dimen.h or 0
