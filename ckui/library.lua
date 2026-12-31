@@ -1523,7 +1523,7 @@ function Row:init()
     local pad = U(21.27)
     local right_pad = U(21.27)
     local cover_h, cover_w, text_x = rowGeometry(h)
-    local more_size = entry.is_go_up and 0 or U(25)
+    local more_size = (entry.is_go_up or entry._ckui_no_more) and 0 or U(25)
     local more_x = w - right_pad - (entry.is_go_up and 0 or U(37.5))
     local dots_left = more_x + math.floor(more_size * 10 / 24)
     local dots_gap = w - right_pad - (more_x + math.ceil(more_size * 14 / 24))
@@ -1629,6 +1629,11 @@ function Row:init()
         end
     end
     if (kind or format) and not has_authors then table.insert(below, line(kind or format)) end
+    if is_book and entry._ckui_in_collection then
+        table.insert(below, tag(_("In this collection")))
+    elseif is_book and entry._ckui_collections then
+        table.insert(below, line(T(_("In: %1"), entry._ckui_collections)))
+    end
     if is_book and self.menu._ckui_tab == "history" and entry.time then
         table.insert(below, line(Dates.history(entry.time)))
     end
@@ -1858,6 +1863,10 @@ function Row:showActions()
 end
 
 function Row:onTapSelect(_ev, ges)
+    if self.entry._ckui_no_more then
+        self.menu:onMenuSelect(self.entry)
+        return true
+    end
     if self.more_x and ges and ges.pos.x - self.dimen.x >= self.more_x then
         self:showActions()
         return true
@@ -1867,6 +1876,10 @@ function Row:onTapSelect(_ev, ges)
 end
 
 function Row:onHoldSelect()
+    if self.entry._ckui_no_more then
+        self.menu:onMenuSelect(self.entry)
+        return true
+    end
     self:showActions()
     return true
 end
